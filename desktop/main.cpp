@@ -109,6 +109,45 @@ public:
 #endif
         Q_UNUSED(region);
     }
+    const QString sleepState="sleeping";
+    bool asleep(qint64 now) const {return idleSince>=0 && now-idleSince>=80000;}
+    QTransform pose(qint64 now){
+        QTransform tr;
+        double k=isWindow()?look.size/320.:.53;
+        tr.scale(k,k);
+        double t=now*.001;
+        double u=action.isValid()?action.elapsed()/(mood=="dance"?1800.:1450.):1;
+        if(u>=1) mood.clear();
+        if(asleep(now))u=std::fmod((now-idleSince-80000)/3800.,1.);
+        const QString &state=asleep(now)?sleepState:mood;
+        double x=0,y=0,r=angle,s=1,b=impact*(side?-1:1);
+        double fade=qMin(1.,change.elapsed()/340.);
+        b+=.075*sin(10*fade)*(1-fade);
+        QString rest=look.keys[3];
+        if(state.isEmpty()){
+            if(rest=="float"){y=-6.5*(1-cos(t*1.571));r-=y/6.5;}
+            if(rest=="sway") r-=6*sin(t*1.257);
+            if(rest=="breathe") b+=.024*sin(t*1.654);
+        } else {
+            double w=sin(3.14159*u),v=sin(12.566*u);
+            if(state=="spin") r+=360*u*u*(3-2*u)-42*v*w;
+            if(state=="dance"){r-=13*v;x=-12*v;y=-12*v*v;}
+            if(state=="bounce"||state=="joy"){y=-abs(v)*(46-34*u);b+=.09*cos(25*u)*w;}
+            if(state=="love") s+=.11*abs(v);
+            if(state=="laugh"){y=-9*sin(25*u);r+=3*sin(25*u);}
+            if(state=="nod"){b+=.09*abs(v);y=10*abs(v);}
+            if(state=="wink") r+=13*w*(1-u)*1.6;
+            if(state=="curious") r+=14*w;
+            if(state=="surprised") s+=.14*w;
+            if(state=="working") x=5*v;
+            if(state=="sleeping") b+=.055*w;
+        }
+        tr.translate(x,y);
+        tr.scale(1+b,1-b);
+        tr.rotate(r);
+        tr.scale(s,s);
+        return tr;
+    }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         if(isWindow()){
@@ -118,37 +157,10 @@ public:
         }
         p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
         p.translate(width()/2,height()/2);
-        double k=isWindow()?look.size/320.:.53;
-        p.scale(k,k);
-        double t=age.elapsed()*.001;
-        double u=action.isValid()?action.elapsed()/(mood=="dance"?1800.:1450.):1;
-        if(u>=1) mood.clear();
-        double x=0,y=0,r=angle,s=1,b=impact*(side?-1:1);
-        double fade=qMin(1.,change.elapsed()/340.);
-        b+=.075*sin(10*fade)*(1-fade);
-        QString rest=look.keys[3];
-        if(mood.isEmpty()){
-            if(rest=="float"){y=-6.5*(1-cos(t*1.571));r-=y/6.5;}
-            if(rest=="sway") r-=6*sin(t*1.257);
-            if(rest=="breathe") b+=.024*sin(t*1.654);
-        } else {
-            double w=sin(3.14159*u),v=sin(12.566*u);
-            if(mood=="spin") r+=360*u*u*(3-2*u)-42*v*w;
-            if(mood=="dance"){r-=13*v;x=-12*v;y=-12*v*v;}
-            if(mood=="bounce"||mood=="joy"){y=-abs(v)*(46-34*u);b+=.09*cos(25*u)*w;}
-            if(mood=="love") s+=.11*abs(v);
-            if(mood=="laugh"){y=-9*sin(25*u);r+=3*sin(25*u);}
-            if(mood=="nod"){b+=.09*abs(v);y=10*abs(v);}
-            if(mood=="wink") r+=13*w*(1-u)*1.6;
-            if(mood=="curious") r+=14*w;
-            if(mood=="surprised") s+=.14*w;
-            if(mood=="working") x=5*v;
-            if(mood=="sleeping") b+=.055*w;
-        }
-        p.translate(x,y);
-        p.scale(1+b,1-b);
-        p.rotate(r);
-        p.scale(s,s);
+        const auto now=age.elapsed();
+        const double t=now*.001, fade=qMin(1.,change.elapsed()/340.);
+        p.setWorldTransform(pose(now),true);
+        const QString &state=asleep(now)?sleepState:mood;
         if(isWindow() && qApp->platformName()=="xcb"){
             // Keep transparent margins from stealing clicks on the desktop.
             QTransform tr=p.worldTransform();
@@ -160,7 +172,7 @@ public:
             QRegion region(outline.toFillPolygon().toPolygon());
             region+=QRegion(stroke.createStroke(outline).toFillPolygon().toPolygon());
             if(look.keys[0]=="arch") region+=QRegion(tr.mapRect(QRectF(52,116,216,170)).toRect());
-            if(!mood.isEmpty()) region+=QRegion(p.worldTransform().mapRect(QRectF(83,-170,116,100)).toRect());
+            if(!state.isEmpty()) region+=QRegion(p.worldTransform().mapRect(QRectF(83,-170,116,100)).toRect());
             QTransform pixels=QTransform::fromScale(devicePixelRatioF(),devicePixelRatioF());
             updateInput(pixels.map(region));
         }
@@ -173,15 +185,22 @@ public:
         }
         p.drawPixmap(-160,-150,320,300,body);
         p.restore();
-        if(mood=="sleeping"||mood=="love"||mood=="joy"||mood=="dance"){
+        if(state=="sleeping"||state=="love"||state=="joy"||state=="dance"){
+            p.save();
+            if(asleep(now)){
+                double phase=std::fmod((now-idleSince-80000)/3800.,1.);
+                p.setOpacity(qMin(1.,qMin(phase/.38,(1-phase)/.15)));
+                p.translate(-6+16*phase,9-30*phase);
+            }
             QFont f=p.font(); f.setPixelSize(46);p.setFont(f);
-            p.setPen(mood=="love"?QColor("#ff6385"):QColor("#fff3ba"));
-            p.drawText(95,-92, mood=="sleeping"?"Zz":mood=="love"?"♥":"✦");
+            p.setPen(state=="love"?QColor("#ff6385"):QColor("#fff3ba"));
+            p.drawText(95,-92, state=="sleeping"?"Zz":state=="love"?"♥":"✦");
+            p.restore();
         }
         auto place=dataSet["placement"][look.keys[0]];
         auto face=expression(age.elapsed());
         double z=place["scale"].toDouble(1)*look.face*.01;
-        bool idle=mood.isEmpty()&&rest!="still";
+        bool idle=state.isEmpty()&&look.keys[3]!="still";
         p.translate(idle?8*pow(sin(.483*t),5):0,place["offset"].toDouble());
         p.scale(z*qMin(1.,look.width*.01),z);
         QColor c=look.color;
@@ -219,11 +238,46 @@ struct Motion {
         }
         return result;
     }
+    static QPointF constrainDrag(QPointF target, QPointF cursor, QRectF bounds,
+                                 const QList<QRect>& screens){
+        if(screens.isEmpty())return target;
+        QRect a=arena(cursor,screens);
+        auto exposed=[&](int x,int y){
+            for(auto screen:screens)if(screen.contains(x,y))return false;
+            return true;
+        };
+        int x=qBound(a.left(),qRound(cursor.x()),a.right());
+        int y=qBound(a.top(),qRound(cursor.y()),a.bottom());
+        if(exposed(a.left()-1,y)) target.rx()=qMax(target.x(),ceil(a.left()-bounds.left()));
+        if(exposed(a.right()+1,y)) target.rx()=qMin(target.x(),floor(a.right()+1-bounds.right()));
+        if(exposed(x,a.top()-1)) target.ry()=qMax(target.y(),ceil(a.top()-bounds.top()));
+        return target;
+    }
+    static constexpr double gravity=1900;
+    bool risingFromBelow=false;
+    void launch(QPointF compression, double halfHeight, const QList<QRect>& screens){
+        // Spring displacement is measured in pixels, independently on each axis.
+        auto kick=[](double distance){return qBound(-2200.,distance*16.,2200.);};
+        if(compression.x()!=0)velocity.setX(kick(compression.x()));
+        if(compression.y()!=0)velocity.setY(kick(compression.y()));
+        risingFromBelow=false;
+        if(screens.isEmpty())return;
+        const QRect a=arena(pos,screens);
+        const double depth=pos.y()+halfHeight-a.bottom();
+        if(depth<=0)return;
+        const QPoint below(qBound(a.left(),qRound(pos.x()),a.right()),a.bottom()+1);
+        for(auto other:screens)if(other.contains(below))return;
+        // Clear the floor by just a small fraction of the pet's height.
+        double lift=qBound(12.,halfHeight*.3,28.);
+        velocity.setY(-std::sqrt(2*gravity*(depth+lift)));
+        risingFromBelow=true;
+    }
     // An edge shared with a neighbouring work area is a passage.
     int step(double dt,QPointF half,const QList<QRect>& screens){
-        velocity.ry()+=1900*dt;
+        velocity.ry()+=gravity*dt;
         pos+=velocity*dt;
         QRect a=arena(pos,screens);
+        if(pos.y()+half.y()<=a.bottom() || velocity.y()>=0)risingFromBelow=false;
         int hit=0;
         for(int axis=0;axis<2;axis++){
             double &x=axis?pos.ry():pos.rx(), &v=axis?velocity.ry():velocity.rx();
@@ -231,6 +285,7 @@ struct Motion {
             double lo=axis?a.top():a.left(),hi=axis?a.bottom():a.right();
             if(x>=lo+h&&x<=hi-h) continue;
             int dir=x<lo+h?-1:1;
+            if(axis && dir>0 && risingFromBelow)continue;
             double edge=dir<0?lo:hi;
             QPoint probe=pos.toPoint();
             (axis?probe.ry():probe.rx())=int(edge)+dir;
@@ -254,11 +309,33 @@ struct Motion {
 
 class Pet : public Portrait, public Motion {
 public:
-    QPointF grip,start,last;
+    QPointF grip,start,last,pointer;
+    QPointF compression;
+    void dragToPointer(bool moved=false){
+        QList<QRect> screens;
+        for(auto screen:qApp->screens())screens<<screen->geometry();
+        auto tr=pose(age.elapsed());
+        tr.scale(look.width*.01,1);
+        tr.translate(-160,-150);
+        auto bounds=tr.map(curve(dataSet["outlines"][look.keys[0]].toString())).boundingRect();
+        // The arch has eyes below its outline.
+        if(look.keys[0]=="arch")bounds|=tr.mapRect(QRectF(52,116,216,170));
+        const QPointF target=pointer-grip;
+        pos=constrainDrag(target,pointer,bounds,screens);
+        // Animation and tilt also move the outline. Only pointer travel charges the spring.
+        if(moved)compression=pos-target;
+        place();
+    }
     QElapsedTimer sample,clock;
     bool held=false,dragged=false;
-    std::function<void()> edit;
-    Pet(){
+    bool pinned=false,pinGesture=false;
+    QSettings &settings;
+    void savePin(){
+        if(pinned)settings.setValue("pinnedPosition",pos.toPoint());
+        else settings.remove("pinnedPosition");
+        settings.sync();
+    }
+    explicit Pet(QSettings &config):settings(config){
         auto flags=Qt::Tool|Qt::FramelessWindowHint|Qt::WindowStaysOnTopHint|Qt::WindowDoesNotAcceptFocus;
         if(qApp->platformName()=="xcb") flags|=Qt::X11BypassWindowManagerHint;
         setWindowFlags(flags);
@@ -277,10 +354,19 @@ public:
     }
     void mousePressEvent(QMouseEvent *e) override {
         idleSince=-1;
-        if(e->button()==Qt::RightButton){edit();return;}
+        if(e->button()==Qt::RightButton && (held || pinned)){
+            pinned=!pinned;
+            pinGesture=held;
+            velocity={};spin=0;compression={};risingFromBelow=false;
+            if(held){last=pointer;sample.restart();}
+            savePin();
+            return;
+        }
         if(e->button()!=Qt::LeftButton)return;
+        pinGesture=false;
         held=true;dragged=false;
-        start=last=e->globalPosition();
+        compression={};risingFromBelow=false;
+        pointer=start=last=e->globalPosition();
         grip=start-pos;
         velocity={};spin=0;sample.start();
         setCursor(Qt::ClosedHandCursor);
@@ -289,7 +375,8 @@ public:
         if(!held)return;
         auto point=e->globalPosition();
         dragged|=QLineF(point,start).length()>4;
-        pos=point-grip;
+        const bool moved=point!=pointer;
+        pointer=point;
         double dt=sample.elapsed()*.001;
         if(dt>=.006){
             auto speed=(point-last)/dt;
@@ -301,15 +388,25 @@ public:
             velocity*=qMin(1.,3000./qMax(1.,QLineF({},velocity).length()));
             last=point;sample.restart();
         }
-        place();
+        dragToPointer(moved);
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
         if(e->buttons()==Qt::NoButton)idleSince=age.elapsed();
         if(!held||e->button()!=Qt::LeftButton)return;
+        if(pointer!=e->globalPosition())mouseMoveEvent(e);
         held=false;setCursor(Qt::OpenHandCursor);
+        if(pinned){
+            velocity={};spin=0;
+            savePin();
+            if(!dragged && !pinGesture)react();
+            return;
+        }
         if(sample.elapsed()>85||!dragged)velocity={};
+        QList<QRect> screens;
+        for(auto screen:qApp->screens())screens<<screen->availableGeometry();
+        launch(dragged?compression:QPointF(),look.size*150./320,screens);
         spin=velocity.x()*.62;
-        if(!dragged) react();
+        if(!dragged && !pinGesture) react();
     }
     void tick(){
         double elapsed=qMin(.05,clock.restart()*.001);
@@ -317,6 +414,9 @@ public:
         if(held){
             angle+=(qBound(-50.,velocity.x()*.027,50.)-angle)*elapsed*15;
             if(sample.elapsed()>85)velocity={};
+            if(dragged)dragToPointer();
+        } else if(pinned){
+            angle*=exp(-elapsed*12);
         } else {
             QList<QRect> screens;
             for(auto screen:qApp->screens()) screens<<screen->availableGeometry();
@@ -374,7 +474,7 @@ int main(int argc,char **argv){
     QList<QComboBox*> boxes;
     QList<QSlider*> sliders;
     Look saved,draft;
-    Pet pet;
+    Pet pet(settings);
     bool active=false,loading=false;
     QPushButton color;
     auto refresh=[&](){
@@ -432,7 +532,7 @@ int main(int argc,char **argv){
     QSystemTrayIcon tray;
     tray.setContextMenu(&menu);
     tray.setToolTip("Vibe Pets");
-    pet.edit=[&](){
+    auto openEditor=[&](){
         if(!editor.isVisible()){
             loading=true;draft=saved;
             for(int i=0;i<5;i++)boxes[i]->setCurrentIndex(boxes[i]->findData(saved.keys[i]));
@@ -442,10 +542,10 @@ int main(int argc,char **argv){
         }
         editor.showNormal();editor.raise();editor.activateWindow();
     };
-    menu.addAction("Изменить",pet.edit);
+    menu.addAction("Изменить",openEditor);
     menu.addAction("Выход",&app,&QApplication::quit);
     QObject::connect(&tray,&QSystemTrayIcon::activated,[&](auto reason){
-        if(reason==QSystemTrayIcon::Trigger||reason==QSystemTrayIcon::DoubleClick)pet.edit();
+        if(reason==QSystemTrayIcon::Trigger||reason==QSystemTrayIcon::DoubleClick)openEditor();
     });
     QObject::connect(&buttons,&QDialogButtonBox::rejected,&editor,&QDialog::reject);
     QObject::connect(&editor,&QDialog::rejected,[&](){if(!active)app.quit();});
@@ -470,6 +570,11 @@ int main(int argc,char **argv){
         if(!active){
             pet.pos=editor.screen()->availableGeometry().center();
             pet.idleSince=pet.age.elapsed();
+            const auto pin=settings.value("pinnedPosition");
+            if(pin.canConvert<QPoint>()){
+                pet.pinned=true;
+                if(QGuiApplication::screenAt(pin.toPoint()))pet.pos=pin.toPoint();
+            }
         }
         active=true;saved=draft;
         editor.hide();
@@ -499,8 +604,10 @@ int main(int argc,char **argv){
     });
     timer.start(16);
     if(restore())showPet();
-    else pet.edit();
+    else openEditor();
     if(verify){
+        if(pet.pinned!=settings.contains("pinnedPosition") ||
+           (pet.pinned && pet.pos.toPoint()!=settings.value("pinnedPosition").toPoint()))return 36;
         return active && !editor.isVisible() && pet.isVisible() && tray.isVisible()
             && saved.keys[0]=="bear" && saved.color.name()=="#123456"
             && saved.width==92 && saved.face==87 && saved.size==130 ? 0 : 14;
@@ -546,7 +653,33 @@ int main(int argc,char **argv){
                QLineF(pet.mapToGlobal(QPoint(pet.width()/2,pet.height()/2)),to).length()>2)return 9;
             qInfo()<<"Drag"<<from<<to<<"tray available"<<tray.isSystemTrayAvailable();
         }
-        pet.edit();boxes[0]->setCurrentIndex(0);editor.reject();pet.edit();
+        QMouseEvent rightPress(QEvent::MouseButtonPress,QPointF(),pet.pos,Qt::RightButton,Qt::RightButton,Qt::NoModifier);
+        QMouseEvent rightRelease(QEvent::MouseButtonRelease,QPointF(),pet.pos,Qt::RightButton,Qt::NoButton,Qt::NoModifier);
+        pet.mousePressEvent(&rightPress);pet.mouseReleaseEvent(&rightRelease);
+        if(editor.isVisible() || pet.held || pet.pinned)return 31;
+        auto mouse=[&](QEvent::Type type,QPointF point,Qt::MouseButton button,Qt::MouseButtons down){
+            QMouseEvent event(type,QPointF(),point,button,down,Qt::NoModifier);
+            QApplication::sendEvent(&pet,&event);
+        };
+        const auto left=Qt::LeftButton,right=Qt::RightButton;
+        mouse(QEvent::MouseButtonPress,pet.pos,left,left);
+        mouse(QEvent::MouseButtonPress,pet.pos,right,left|right);
+        mouse(QEvent::MouseButtonRelease,pet.pos,right,left);
+        mouse(QEvent::MouseButtonRelease,pet.pos,left,Qt::NoButton);
+        if(!pet.pinned || pet.held || !pet.mood.isEmpty())return 32;
+        auto destination=pet.pos+QPointF(45,-55);
+        mouse(QEvent::MouseButtonPress,pet.pos,left,left);
+        mouse(QEvent::MouseMove,destination,Qt::NoButton,left);
+        mouse(QEvent::MouseButtonRelease,destination,left,Qt::NoButton);
+        QThread::msleep(16);pet.tick();
+        if(pet.pos!=destination || !pet.velocity.isNull() ||
+           settings.value("pinnedPosition").toPoint()!=destination.toPoint())return 33;
+        if(QProcess::execute(app.applicationFilePath(),{"--test-restore",folder})!=0)return 34;
+        mouse(QEvent::MouseButtonPress,pet.pos,right,right);
+        mouse(QEvent::MouseButtonRelease,pet.pos,right,Qt::NoButton);
+        QThread::msleep(16);pet.tick();
+        if(pet.pinned || pet.pos.y()<=destination.y() || settings.contains("pinnedPosition"))return 35;
+        openEditor();boxes[0]->setCurrentIndex(0);editor.reject();openEditor();
         if(!active||!tray.isVisible()||draft.keys!=saved.keys||!pet.isVisible())return 2;
         if(QProcess::execute(app.applicationFilePath(),{"--test-restore",folder})!=0)return 16;
         for(auto shape:lists[0].toArray())for(auto material:lists[2].toArray()){
@@ -568,14 +701,50 @@ int main(int argc,char **argv){
         if(m.step(.005,{40,40},screens)!=3||m.velocity.x()>=0||m.velocity.y()>=0)return 7;
         for(int i=0;i<1500;i++)m.step(.005,{40,40},screens);
         if(m.pos.y()!=559||abs(m.velocity.x())>.1)return 8;
+        const QList<QRect> offset={{-800,0,800,600},{0,150,800,450}};
+        auto drag=[&](int x,int y){
+            return Motion::constrainDrag({double(x),double(y)},{double(x),double(y)},
+                                         QRectF(-40,-35,80,70),offset);
+        };
+        if(drag(-800,0)!=QPointF(-760,35)||drag(799,150)!=QPointF(760,185)||
+           drag(-1,80)!=QPointF(-40,80)||drag(-1,300)!=QPointF(-1,300)||
+           drag(0,300)!=QPointF(0,300)||drag(799,599)!=QPointF(760,599))return 23;
+        Motion spring;
+        spring.pos={400,300};
+        spring.launch({10,0},40,screens);
+        double weak=spring.velocity.x();
+        spring.launch({40,25},40,screens);
+        if(weak<=0 || spring.velocity.x()<=weak || spring.velocity.y()<=0)return 25;
+        spring.launch({-40,0},40,screens);
+        if(spring.velocity.x()>=-weak)return 26;
+        for(double depth:{5.,40.,100.,200.}){
+            Motion jump;
+            jump.pos={400,559+depth};
+            jump.launch({},40,screens);
+            if(!jump.risingFromBelow || jump.pos.y()!=559+depth)return 27;
+            double peak=jump.pos.y();
+            for(int i=0;i<400;++i){
+                double before=jump.pos.y();
+                jump.step(.005,{40,40},screens);
+                if(std::abs(jump.pos.y()-before)>5)return 28;
+                peak=qMin(peak,jump.pos.y());
+            }
+            if(peak<546 || peak>550 || jump.pos.y()!=559)return 29;
+        }
+        Motion passage;
+        passage.pos={300,590};
+        passage.launch({},40,{{0,0,800,600},{0,600,800,600}});
+        if(passage.risingFromBelow)return 30;
         pet.idleSince=1000;
+        if(pet.asleep(80999)||!pet.asleep(81000)||!pet.asleep(90000)||
+           pet.pose(81000)==pet.pose(82900))return 24;
         QMouseEvent hover(QEvent::MouseMove,QPointF(),pet.pos,Qt::NoButton,Qt::NoButton,Qt::NoModifier);
         pet.mouseMoveEvent(&hover);
         if(pet.expression(67999)!=saved.keys[1] || pet.expression(68000)!="sleepy" ||
            pet.expression(77999)!="sleepy" || pet.expression(78000)!="closed")return 10;
         QMouseEvent press(QEvent::MouseButtonPress,QPointF(),pet.pos,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
         pet.mousePressEvent(&press);
-        if(pet.expression(78001)!=saved.keys[1])return 11;
+        if(pet.asleep(91000)||pet.expression(78001)!=saved.keys[1])return 11;
         pet.last=pet.pos;pet.grip={};pet.velocity={1000,0};pet.sample.start();
         QThread::msleep(10);
         QMouseEvent shake(QEvent::MouseMove,QPointF(),pet.pos-QPointF(100,0),
