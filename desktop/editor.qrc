@@ -1,4 +1,5 @@
 <RCC><qresource>
+<file>ru.json</file>
 <file alias="close.svg">assets/icons/close.svg</file>
 <file alias="undo.svg">assets/icons/undo.svg</file>
 <file alias="redo.svg">assets/icons/redo.svg</file>

@@ -6,6 +6,39 @@
 #endif
 #endif
 
+static bool useRussian(const QString &tag){
+    static const QSet<QString> slavic={
+        "be","ru","uk","rue", // East Slavic
+        "cs","pl","sk","csb","dsb","hsb","szl", // West Slavic
+        "bg","bs","hr","mk","sl","sr","cnr","sh" // South Slavic
+    };
+    return slavic.contains(tag.section(QRegularExpression("[-_.@]"),0,0).toLower());
+}
+
+static bool russianUi(){
+    static const bool russian=[]{
+#ifdef Q_OS_LINUX
+        // Qt may prefer LANGUAGE even when the launcher explicitly sets LC_ALL.
+        const auto overrideLocale=qEnvironmentVariable("LC_ALL");
+        if(!overrideLocale.isEmpty())return useRussian(overrideLocale);
+#endif
+        const auto system=QLocale::system();
+        const auto languages=system.uiLanguages();
+        return useRussian(languages.isEmpty()?system.name():languages.first());
+    }();
+    return russian;
+}
+
+static QString uiText(const QString &english){
+    static const QJsonObject translations=[]{
+        QFile file(":/ru.json");
+        if(russianUi() && file.open(QIODevice::ReadOnly))
+            return QJsonDocument::fromJson(file.readAll()).object();
+        return QJsonObject{};
+    }();
+    return translations.value(english).toString(english);
+}
+
 QJsonObject dataSet;
 QHash<QString,QPainterPath> paths;
 
@@ -521,14 +554,14 @@ int main(int argc,char **argv){
     dataSet=QJsonDocument::fromJson(file.readAll()).object();
     auto lists=dataSet["lists"].toArray();
     if(!QImageReader::supportedImageFormats().contains("webp")){
-        QMessageBox::critical(nullptr,"Vibe Pets","Установите модуль WebP для Qt 6.");
+        QMessageBox::critical(nullptr,"Vibe Pets",uiText("Install the Qt 6 WebP plugin."));
         return 1;
     }
     Look logo;
     logo.keys={"square","pixel","satin","still","random"};
     logo.color=Qt::black;
     app.setWindowIcon(QIcon(portraitIcon(logo,512,1.)));
-    PetEditor editor;
+    PetEditor editor(settings);
     auto save=editor.save;
     auto &draft=editor.draft;
     auto &preview=editor.preview;
@@ -547,8 +580,8 @@ int main(int argc,char **argv){
         }
         editor.showNormal();editor.raise();editor.activateWindow();
     };
-    menu.addAction("Изменить",openEditor);
-    menu.addAction("Выход",&app,&QApplication::quit);
+    menu.addAction(uiText("Edit"),openEditor);
+    menu.addAction(uiText("Exit"),&app,&QApplication::quit);
     QObject::connect(&tray,&QSystemTrayIcon::activated,[&](auto reason){
         if(reason==QSystemTrayIcon::Trigger||reason==QSystemTrayIcon::DoubleClick)openEditor();
     });
@@ -599,7 +632,7 @@ int main(int argc,char **argv){
         settings.setValue("size",draft.size);
         settings.sync();
         if(settings.status()!=QSettings::NoError)
-            QMessageBox::warning(&editor,"Vibe Pets","Не удалось сохранить питомца в "+settings.fileName());
+            QMessageBox::warning(&editor,"Vibe Pets",uiText("Could not save your pet to %1").arg(settings.fileName()));
         showPet();
     });
     QTimer timer;
@@ -616,6 +649,7 @@ int main(int argc,char **argv){
            (pet.pinned && pet.pos.toPoint()!=settings.value("pinnedPosition").toPoint()))return 36;
         return active && !editor.isVisible() && pet.isVisible() && tray.isVisible()
             && settings.value("name").toString()=="Пиксель"
+            && settings.value("customColor").toString()=="#123456"
             && saved.keys[0]=="bear" && saved.color.name()=="#123456"
             && saved.width==92 && saved.face==87 && saved.size==130 ? 0 : 14;
     }
@@ -635,8 +669,8 @@ int main(int argc,char **argv){
            (editor.windowFlags()&Qt::WindowMaximizeButtonHint))return 43;
         const QSize fixed=editor.size();
         auto nameField=editor.findChild<QLineEdit*>("petName");
-        auto suffix=editor.findChild<QLabel*>("suffix");
-        if(editor.petName()!="Vibe" || !suffix || suffix->text()!="Pet")return 67;
+        auto petLabel=editor.findChild<QLabel*>("petLabel");
+        if(editor.petName()!="Vibe" || !petLabel || petLabel->text()!=uiText("Pet"))return 67;
         auto closeButton=editor.findChild<QPushButton*>("closeEditor");
         click("rename");
         click("rename");
@@ -645,7 +679,9 @@ int main(int argc,char **argv){
         click("rename");
         if(!nameField->isVisible() || nameField->selectedText()!="Vibe")return 68;
         nameField->insert("Черновик");
-        if(!suffix->isVisible() || suffix->text()!="Pet" || suffix->x()<=nameField->geometry().right())return 72;
+        if(!petLabel->isVisible() || (russianUi()
+            ? petLabel->geometry().right()>=nameField->x()
+            : petLabel->x()<=nameField->geometry().right()))return 72;
         QKeyEvent escapeName(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
         QApplication::sendEvent(nameField,&escapeName);
         if(!editor.isVisible() || editor.petName()!="Vibe" || closeButton->hasFocus())return 69;
@@ -654,7 +690,7 @@ int main(int argc,char **argv){
         QKeyEvent enterName(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
         QApplication::sendEvent(nameField,&enterName);
         if(editor.petName()!="Пиксель" || settings.contains("name") || !editor.isVisible())return 70;
-        if(closeButton->hasFocus() || save->text()!="Сохранить")return 74;
+        if(closeButton->hasFocus() || save->text()!=uiText("Save"))return 74;
         if(!sliders[2]->isVisible())return 56;
         sliders[2]->setValue(90);
         if(draft.size!=90 || preview.previewWidth!=90 || draft.width!=saved.width)return 58;
@@ -728,9 +764,26 @@ int main(int argc,char **argv){
         if(preview.mood!="dance")return 41;
         click("choice-0-bear");
         auto hex=editor.findChild<QLineEdit*>("hex");
-        hex->setText("#123456");
-        hex->textEdited(hex->text());
-        if(draft.color.name()!="#123456")return 42;
+        click("tab-1");
+        for(QString code:QStringList{"#0088ff","#123456"}){
+            hex->setText(code);
+            hex->textEdited(hex->text());
+            if(draft.color.name()!=code)return 42;
+            for(auto b:editor.findChildren<QPushButton*>())
+                if(b->accessibleName()=="#0088ff")b->click();
+            if(draft.color.name()!="#0088ff")return 71;
+            bool opened=false;
+            QTimer::singleShot(0,&editor,[&]{
+                if(auto picker=editor.findChild<QDialog*>("picker")){
+                    opened=true;
+                    picker->reject();
+                }
+            });
+            click("custom-color");
+            if(opened || draft.color.name()!=code)return 72;
+            click("custom-color");
+            if(!opened || draft.color.name()!=code)return 73;
+        }
         sliders[0]->setValue(92);sliders[1]->setValue(87);sliders[2]->setValue(130);
         save->click();
         app.processEvents();

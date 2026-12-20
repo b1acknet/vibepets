@@ -169,13 +169,16 @@ public:
 };
 
 class PetEditor : public QDialog {
+    QSettings &settings;
+    QColor customColor;
+    bool customSelected=false;
     QMap<QString,QPushButton*> options[5], colors;
     QList<Look> history;
     int cursor=0,section=0;
     bool expanded=false;
     QPushButton *undo,*redo,*shuffle,*custom,*more[2]={};
     QLineEdit *hex=nullptr;
-    QLabel *title,*suffix;
+    QLabel *title,*petLabel;
     QLineEdit *nameField;
     QString nameDraft;
     QWidget *pages[5],*tabs,*footer,*indicator;
@@ -225,7 +228,7 @@ public:
         QString css=R"(
           QDialog#picker {background:#151516;border-radius:34px;}
           QLabel,QPushButton,QLineEdit {color:#fafafa;font-size:14px;}
-          QLabel#title,QLabel#suffix,QLineEdit#petName {font-size:21px;font-weight:550;}
+          QLabel#title,QLabel#petLabel,QLineEdit#petName {font-size:21px;font-weight:550;}
           QLineEdit#petName {padding:0 10px;}
           QPushButton {border:0;background:transparent;padding:0;}
           QPushButton[role=circle] {background:#27272a;border-radius:20px;}
@@ -373,7 +376,7 @@ private:
             b->show();
         }
         more[g]->setIcon(glyph(expanded?"up":"more",ink()));
-        more[g]->setToolTip(expanded?"Свернуть":g?"Больше глаз":"Больше форм");
+        more[g]->setToolTip(expanded?uiText("Collapse"):g?uiText("More eyes"):uiText("More shapes"));
     }
 
     void arrange(){
@@ -404,7 +407,7 @@ private:
         auto buttons=new QButtonGroup(this);
         int i=0;
         for(QJsonValue item:dataSet["lists"][group].toArray()){
-            QString key=item[0].toString(),title=item[1].toString();
+            QString key=item[0].toString(),title=uiText(item[1].toString());
             keys[group]<<key;
             auto b=button(parent,"",group<2?"choice":group==2?"material":"motion",{0,0,53,53});
             b->setObjectName(QString("choice-%1-%2").arg(group).arg(key));
@@ -461,7 +464,7 @@ private:
         slider->setGeometry(x,0,336-x,36);
         slider->setRange(low,high);
         slider->setAccessibleName(label);
-        auto value=new SliderValue(slider,i==2?" пкс":"%");
+        auto value=new SliderValue(slider,i==2?uiText(" px"):"%");
         value->setGeometry(338,2,64,32);
         connect(slider,&QSlider::valueChanged,this,[this,i,slider](int n){
             if(syncingSliders)return;
@@ -486,21 +489,25 @@ private:
         QDialog dialog(&shade);
         dialog.setWindowFlags(Qt::Widget);
         dialog.setObjectName("picker");
-        dialog.setGeometry(0,(height()-372)/2,460,372);
-        auto title=new QLabel("Свой цвет",&dialog);
+        constexpr int margin=16,applyWidth=129;
+        dialog.setGeometry(margin,(height()-372)/2,width()-2*margin,372);
+        const int contentWidth=dialog.width()-2*margin;
+        const int rightEdge=dialog.width()-margin;
+        auto title=new QLabel(uiText("Custom color"),&dialog);
         title->setStyleSheet("font-size:19px;font-weight:500");
         title->setGeometry(23,14,300,40);
-        auto cancel=circle(&dialog,"close","Закрыть",404,14);
+        auto cancel=circle(&dialog,"close",uiText("Close"),rightEdge-40,14);
         auto plane=new ColorPlane;
         plane->setParent(&dialog);
-        plane->setGeometry(16,66,428,204);
+        plane->setGeometry(margin,66,contentWidth,204);
         plane->setCursor(Qt::CrossCursor);
         plane->setFocusPolicy(Qt::StrongFocus);
-        plane->setAccessibleName("Насыщенность и яркость");
-        plane->load(draft.color);
+        plane->setAccessibleName(uiText("Saturation and brightness"));
+        const QColor initial=customColor.isValid()?customColor:draft.color;
+        plane->load(initial);
         auto hue=new QSlider(Qt::Horizontal,&dialog);
-        hue->setAccessibleName("Оттенок");
-        hue->setGeometry(16,277,428,28);
+        hue->setAccessibleName(uiText("Hue"));
+        hue->setGeometry(margin,277,contentWidth,28);
         hue->setRange(0,359);hue->setValue(plane->hue);
         hue->setStyleSheet(R"(
             QSlider::groove:horizontal {height:8px;border-radius:4px;background:qlineargradient(x1:0,y1:0,x2:1,y2:0,
@@ -509,12 +516,12 @@ private:
             QSlider::handle:horizontal {width:13px;border:2px solid white;border-radius:8px;margin:-5px 0;background:#222;}
         )");
         auto input=new QLineEdit(&dialog);
-        input->setGeometry(16,312,291,44);
+        input->setGeometry(margin,312,contentWidth-applyWidth-8,44);
         input->setTextMargins(38,0,0,0);
         input->setMaxLength(7);
         auto chip=new QLabel(input);
         chip->setGeometry(12,12,19,19);
-        auto apply=button(&dialog,"Применить","primary",{315,312,129,44});
+        auto apply=button(&dialog,uiText("Apply"),"primary",{rightEdge-applyWidth,312,applyWidth,44});
         apply->setDefault(true);
         auto refresh=[&]{
             auto value=plane->color().name().toUpper();
@@ -523,8 +530,8 @@ private:
             apply->setEnabled(true);
         };
         plane->changed=refresh;
-        refresh();
-        input->setText(draft.color.name().toUpper());
+        input->setText(initial.name().toUpper());
+        chip->setStyleSheet("border-radius:9px;background:"+initial.name());
         connect(hue,&QSlider::valueChanged,&dialog,[&](int n){
             plane->hue=n;
             plane->adjust(plane->sat?plane->sat:191,plane->val?plane->val:217);
@@ -554,7 +561,7 @@ private:
             child->setEnabled(true);
         if(dialog.result()==QDialog::Accepted && apply->isEnabled()){
             QString code=input->text();
-            setColor(QColor(code.startsWith('#')?code:"#"+code));
+            setCustomColor(QColor(code.startsWith('#')?code:"#"+code));
         }
         save->setDefault(true);
     }
@@ -577,23 +584,26 @@ private:
         }
         custom=button(pages[1],"","circle",{368,11,46,46});
         custom->setObjectName("custom-color");
-        custom->setToolTip("Свой цвет");custom->setAccessibleName("Свой цвет");
+        custom->setToolTip(uiText("Custom color"));custom->setAccessibleName(uiText("Custom color"));
         custom->setIcon(glyph("palette"));custom->setIconSize({19,19});
-        connect(custom,&QPushButton::clicked,this,&PetEditor::picker);
-        auto label=new QLabel("Код цвета",pages[1]);
+        connect(custom,&QPushButton::clicked,this,[this]{
+            if(customColor.isValid() && !customSelected)setColor(customColor,true);
+            else picker();
+        });
+        auto label=new QLabel(uiText("Color code"),pages[1]);
         label->setProperty("muted",true);
         label->setGeometry(6,80,150,36);
         hex=new QLineEdit(pages[1]);
         hex->setObjectName("hex");
         hex->setGeometry(290,80,118,36);
         hex->setAlignment(Qt::AlignCenter);
-        hex->setAccessibleName("Код цвета");
+        hex->setAccessibleName(uiText("Color code"));
         hex->setMaxLength(7);
         hex->installEventFilter(this);
         hex->setValidator(new QRegularExpressionValidator(QRegularExpression("#?[a-fA-F0-9]{6}"),hex));
         connect(hex,&QLineEdit::textEdited,this,[this](QString s){
             hex->setStyleSheet(hex->hasAcceptableInput()?"":"border:1px solid #ff756f");
-            if(hex->hasAcceptableInput())setColor(QColor(s.startsWith('#')?s:"#"+s));
+            if(hex->hasAcceptableInput())setCustomColor(QColor(s.startsWith('#')?s:"#"+s));
         });
     }
     bool eventFilter(QObject *object,QEvent *event) override {
@@ -618,15 +628,15 @@ private:
 
     void showName(){
         title->ensurePolished();
-        suffix->ensurePolished();
+        petLabel->ensurePolished();
         const auto metrics=title->fontMetrics();
         int gap=metrics.horizontalAdvance(' ');
-        int tail=metrics.horizontalAdvance("Pet")+3;
-        int available=310-gap-tail;
+        int labelWidth=petLabel->fontMetrics().horizontalAdvance(petLabel->text())+3;
+        int available=310-gap-labelWidth;
         title->setText(metrics.elidedText(nameDraft,Qt::ElideRight,available));
         int width=qMin(available,metrics.horizontalAdvance(title->text()));
-        title->setGeometry(74,18,width+2,40);
-        suffix->setGeometry(74+width+gap,18,tail,40);
+        title->setGeometry(russianUi()?74+labelWidth+gap:74,18,width+2,40);
+        petLabel->setGeometry(russianUi()?74:74+width+gap,18,labelWidth,40);
         title->show();
     }
 
@@ -641,7 +651,14 @@ private:
         showName();
     }
 
-    void setColor(QColor color){
+    void setCustomColor(QColor color){
+        customColor=color;
+        settings.setValue("customColor",color.name());
+        setColor(color,true);
+    }
+
+    void setColor(QColor color,bool fromPalette=false){
+        customSelected=fromPalette;
         Look next=draft;
         next.color=color;
         edit(next);
@@ -660,12 +677,16 @@ private:
         }
         if(section==0 || section==2)arrangeGallery(section/2);
         QColor swatch=colors.contains(look.color.name())?QColor(light?"#ededf1":"#232323"):look.color;
+        if(customColor.isValid())swatch=customColor;
         custom->setIcon(glyph("palette",qGray(swatch.rgb())>155?Qt::black:Qt::white));
         custom->setStyleSheet("border-radius:23px;background:"+swatch.name());
     }
     void display(const Look &look){
         bool resized=draft.size!=look.size;
         bool recolor=draft.color!=look.color || options[2].first()->icon().isNull();
+        if(draft.color!=look.color && !colors.contains(look.color.name()))
+            customSelected=look.color==customColor;
+        else if(look.color!=customColor)customSelected=false;
         draft=look;
         refreshIcons(recolor);
         syncingSliders=true;
@@ -678,7 +699,7 @@ private:
         hex->setStyleSheet("");
         hex->setText(look.color.name().toUpper());
         for(auto it=colors.begin();it!=colors.end();++it)
-            it.value()->setIcon(it.key()==look.color.name()?glyph("check",qGray(look.color.rgb())>155?Qt::black:Qt::white):QIcon());
+            it.value()->setIcon(!customSelected && it.key()==look.color.name()?glyph("check",qGray(look.color.rgb())>155?Qt::black:Qt::white):QIcon());
         undo->setEnabled(cursor>0);
         redo->setEnabled(cursor+1<history.size());
         opacity[0]->setOpacity(undo->isEnabled()?1:.35);
@@ -733,12 +754,13 @@ public:
         expanded=false;
         tabs->findChild<QPushButton*>("tab-0")->click();
         arrange();
+        customSelected=look.color==customColor;
         history={look};
         cursor=0;
         display(look);
     }
 
-    PetEditor(){
+    explicit PetEditor(QSettings &config):settings(config),customColor(config.value("customColor").toString()){
         setWindowFlags(Qt::Window|Qt::FramelessWindowHint);
         setAttribute(Qt::WA_TranslucentBackground);
         syncTheme();
@@ -748,20 +770,20 @@ public:
         setWindowTitle("Vibe Pets");
 
         setFixedSize(460,qBound(600,screen()->availableGeometry().height()-80,620));
-        auto rename=circle(this,"pencil","Изменить имя питомца",23,18);
+        auto rename=circle(this,"pencil",uiText("Rename pet"),23,18);
         rename->setObjectName("rename");
         title=new QLabel(this);
         title->setTextFormat(Qt::PlainText);
         title->setObjectName("title");
-        suffix=new QLabel("Pet",this);
-        suffix->setObjectName("suffix");
+        petLabel=new QLabel(uiText("Pet"),this);
+        petLabel->setObjectName("petLabel");
         nameField=new QLineEdit(this);
         nameField->setObjectName("petName");
-        nameField->setAccessibleName("Имя питомца");
+        nameField->setAccessibleName(uiText("Pet name"));
         auto positionNameField=[this]{
-            int width=qBound(74,nameField->fontMetrics().horizontalAdvance(nameField->text())+28,264);
-            nameField->setGeometry(70,18,width,40);
-            suffix->move(78+width,18);
+            int width=qBound(74,nameField->fontMetrics().horizontalAdvance(nameField->text())+28,310-petLabel->width());
+            nameField->setGeometry(russianUi()?78+petLabel->width():70,18,width,40);
+            petLabel->move(russianUi()?74:78+width,18);
         };
         connect(nameField,&QLineEdit::textEdited,this,positionNameField);
         nameField->installEventFilter(this);
@@ -776,14 +798,14 @@ public:
             nameField->selectAll();
         });
         connect(nameField,&QLineEdit::editingFinished,this,&PetEditor::finishRename);
-        auto closeButton=circle(this,"close","Закрыть",397,18);
+        auto closeButton=circle(this,"close",uiText("Close"),397,18);
         closeButton->setObjectName("closeEditor");
         connect(closeButton,&QPushButton::clicked,this,&QDialog::reject);
         preview.setParent(this);
         preview.setMinimumSize(0,0);preview.setMaximumSize(QWIDGETSIZE_MAX,QWIDGETSIZE_MAX);
         preview.setCursor(Qt::PointingHandCursor);
-        preview.setToolTip("Проверить реакцию");
-        shuffle=circle(this,"dice","Случайный аватар",0,0);
+        preview.setToolTip(uiText("Test reaction"));
+        shuffle=circle(this,"dice",uiText("Random avatar"),0,0);
         shuffle->setObjectName("shuffle");
         connect(shuffle,&QPushButton::clicked,this,&PetEditor::randomize);
         tabs=new QWidget(this);
@@ -797,7 +819,7 @@ public:
         slide->setDuration(320);slide->setEasingCurve(QEasingCurve::OutCubic);
         auto group=new QButtonGroup(this);
         int i=0;
-        for(QString name:QStringList{"Форма","Цвет","Глаза","Фактура","Анимации"}){
+        for(QString name:QStringList{uiText("Shape"),uiText("Color"),uiText("Eyes"),uiText("Texture"),uiText("Animations")}){
             auto tab=button(tabs,name,"tab",{tabX,4,tabWidths[i],36});
             tabX+=tabWidths[i];
             if(!i)indicator->setGeometry(tab->geometry());
@@ -816,21 +838,21 @@ public:
             arrange();
         });
         choices(0,0);
-        sliders[0]=scale(pages[0],0,"Ширина",75,115);
-        sliders[2]=scale(pages[0],2,"Размер питомца",64,216);
+        sliders[0]=scale(pages[0],0,uiText("Width"),75,115);
+        sliders[2]=scale(pages[0],2,uiText("Pet size"),64,216);
         paletteControls();
-        choices(2,1);sliders[1]=scale(pages[2],1,"Размер",65,115);
+        choices(2,1);sliders[1]=scale(pages[2],1,uiText("Size"),65,115);
         choices(3,2);
-        auto rest=new QLabel("В покое",pages[4]);
+        auto rest=new QLabel(uiText("Idle"),pages[4]);
         rest->setGeometry(6,0,190,18);
-        auto reaction=new QLabel("По нажатию",pages[4]);
+        auto reaction=new QLabel(uiText("On click"),pages[4]);
         reaction->setGeometry(6,76,240,36);
         choices(4,3);choices(4,4);
 
         footer=new QWidget(this);
         footer->setGeometry(23,height()-64,414,44);
-        undo=circle(footer,"undo","Отменить изменение",0,2);
-        redo=circle(footer,"redo","Повторить изменение",48,2);
+        undo=circle(footer,"undo",uiText("Undo"),0,2);
+        redo=circle(footer,"redo",uiText("Redo"),48,2);
         undo->setObjectName("undo");redo->setObjectName("redo");
         undo->setGraphicsEffect(opacity[0]=new QGraphicsOpacityEffect);
         redo->setGraphicsEffect(opacity[1]=new QGraphicsOpacityEffect);
@@ -838,24 +860,24 @@ public:
         connect(redo,&QPushButton::clicked,this,[this]{display(history[++cursor]);});
         undo->setShortcut(QKeySequence::Undo);
         redo->setShortcut(QKeySequence::Redo);
-        save=button(footer,"Сохранить","primary",{278,0,136,44});
+        save=button(footer,uiText("Save"),"primary",{278,0,136,44});
         save->setDefault(true);
 
         // The context menu mirrors the size control on the shape tab.
         auto sizeAction=new QWidgetAction(&extras);
         auto container=new QWidget;
         container->setFixedSize(414,48);
-        menuSize=scale(container,2,"Размер питомца",64,216);
+        menuSize=scale(container,2,uiText("Pet size"),64,216);
         menuSize->parentWidget()->move(6,6);
         sizeAction->setDefaultWidget(container);
         extras.addAction(sizeAction);
-        extras.addAction("Зипли",options[0]["arch"],&QPushButton::click);
-        extras.addAction("Выйти",qApp,&QApplication::quit);
+        extras.addAction(uiText("Zipply"),options[0]["arch"],&QPushButton::click);
+        extras.addAction(uiText("Quit"),qApp,&QApplication::quit);
         setContextMenuPolicy(Qt::CustomContextMenu);
         connect(this,&QWidget::customContextMenuRequested,this,[this](QPoint pos){if(!openPicker)extras.popup(mapToGlobal(pos));});
         auto shortcut=new QShortcut(QKeySequence("Ctrl+M"),this);
         connect(shortcut,&QShortcut::activated,this,[this]{if(!openPicker)extras.popup(mapToGlobal(rect().center()));});
-        title->setToolTip("Размер питомца и выход — правая кнопка мыши или Ctrl+M");
+        title->setToolTip(uiText("Right-click or press Ctrl+M to change pet size or quit"));
         arrange();
     }
 };
