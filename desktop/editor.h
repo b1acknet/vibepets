@@ -183,7 +183,6 @@ class PetEditor : public QDialog {
     QString nameDraft;
     QWidget *pages[5],*tabs,*footer,*indicator;
     QPropertyAnimation *slide;
-    QSlider *menuSize;
     bool syncingSliders=false;
     bool light=false;
     QColor ink()const{return light?QColor("#19191c"):QColor("#fafafa");}
@@ -192,7 +191,6 @@ class PetEditor : public QDialog {
     QPoint dragOffset;
     QDialog *openPicker=nullptr;
     QStringList keys[5];
-    QMenu extras;
     QGraphicsOpacityEffect *opacity[2];
 
     QPushButton *button(QWidget *parent,QString text,QString role,QRect bounds){
@@ -362,7 +360,6 @@ private:
 
     void arrangeGallery(int g){
         auto visible=keys[g];
-        if(!g && draft.keys[0]!="arch")visible.removeAll("arch");
         if(!expanded){
             visible=visible.mid(0,5);
             if(!visible.contains(draft.keys[g]))visible[4]=draft.keys[g];
@@ -516,6 +513,7 @@ private:
             QSlider::handle:horizontal {width:13px;border:2px solid white;border-radius:8px;margin:-5px 0;background:#222;}
         )");
         auto input=new QLineEdit(&dialog);
+        input->setContextMenuPolicy(Qt::PreventContextMenu);
         input->setGeometry(margin,312,contentWidth-applyWidth-8,44);
         input->setTextMargins(38,0,0,0);
         input->setMaxLength(7);
@@ -693,7 +691,6 @@ private:
         sliders[0]->setValue(look.width);
         sliders[1]->setValue(look.face);
         sliders[2]->setValue(look.size);
-        menuSize->setValue(look.size);
         syncingSliders=false;
         if(resized && section==0)arrange();
         hex->setStyleSheet("");
@@ -722,7 +719,6 @@ private:
         Look next=draft;
         auto pick=[](QStringList pool){return pool[QRandomGenerator::global()->bounded(int(pool.size()))];};
         auto shapes=options[0].keys(), eyes=options[1].keys();
-        shapes.removeAll("arch");
         for(int i=cursor;i>=0 && i>=cursor-3;--i)shapes.removeAll(history[i].keys[0]);
         eyes.removeAll(next.keys[1]);
         next.keys[0]=pick(shapes);
@@ -863,21 +859,9 @@ public:
         save=button(footer,uiText("Save"),"primary",{278,0,136,44});
         save->setDefault(true);
 
-        // The context menu mirrors the size control on the shape tab.
-        auto sizeAction=new QWidgetAction(&extras);
-        auto container=new QWidget;
-        container->setFixedSize(414,48);
-        menuSize=scale(container,2,uiText("Pet size"),64,216);
-        menuSize->parentWidget()->move(6,6);
-        sizeAction->setDefaultWidget(container);
-        extras.addAction(sizeAction);
-        extras.addAction(uiText("Zipply"),options[0]["arch"],&QPushButton::click);
-        extras.addAction(uiText("Quit"),qApp,&QApplication::quit);
-        setContextMenuPolicy(Qt::CustomContextMenu);
-        connect(this,&QWidget::customContextMenuRequested,this,[this](QPoint pos){if(!openPicker)extras.popup(mapToGlobal(pos));});
-        auto shortcut=new QShortcut(QKeySequence("Ctrl+M"),this);
-        connect(shortcut,&QShortcut::activated,this,[this]{if(!openPicker)extras.popup(mapToGlobal(rect().center()));});
-        title->setToolTip(uiText("Right-click or press Ctrl+M to change pet size or quit"));
+        setContextMenuPolicy(Qt::PreventContextMenu);
+        for(auto field:findChildren<QLineEdit*>())
+            field->setContextMenuPolicy(Qt::PreventContextMenu);
         arrange();
     }
 };

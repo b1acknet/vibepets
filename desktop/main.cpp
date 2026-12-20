@@ -213,7 +213,6 @@ public:
             stroke.setWidth(10);
             QRegion region(outline.toFillPolygon().toPolygon());
             region+=QRegion(stroke.createStroke(outline).toFillPolygon().toPolygon());
-            if(look.keys[0]=="arch") region+=QRegion(tr.mapRect(QRectF(52,116,216,170)).toRect());
             if(!state.isEmpty()) region+=QRegion(p.worldTransform().mapRect(QRectF(83,-170,116,100)).toRect());
             QTransform pixels=QTransform::fromScale(devicePixelRatioF(),devicePixelRatioF());
             updateInput(pixels.map(region));
@@ -412,8 +411,6 @@ public:
         tr.scale(look.width*.01,1);
         tr.translate(-160,-150);
         auto bounds=tr.map(curve(dataSet["outlines"][look.keys[0]].toString())).boundingRect();
-        // The arch has eyes below its outline.
-        if(look.keys[0]=="arch")bounds|=tr.mapRect(QRectF(52,116,216,170));
         const QPointF target=pointer-grip;
         pos=constrainDrag(target,pointer,bounds,screens);
         // Animation and tilt also move the outline. Only pointer travel charges the spring.
@@ -589,8 +586,12 @@ int main(int argc,char **argv){
     QObject::connect(&editor,&QDialog::rejected,[&](){if(!active)app.quit();});
     auto restore=[&](){
         Look look;
+        const auto defaults=look.keys;
         look.keys=settings.value("choices").toStringList();
         if(look.keys.size()!=5)return false;
+        // Preserve other choices in saves that used the retired shape or eyes.
+        if(look.keys[0]=="arch")look.keys[0]=defaults[0];
+        if(look.keys[1]=="zipply")look.keys[1]=defaults[1];
         for(int i=0;i<5;++i)
             if(!editor.supports(i,look.keys[i]))return false;
         look.color=QColor(settings.value("color").toString());
@@ -862,7 +863,7 @@ int main(int argc,char **argv){
         mouse(QEvent::MouseButtonRelease,pet.pos,right,Qt::NoButton);
         QThread::msleep(16);pet.tick();
         if(pet.pinned || pet.pos.y()<=destination.y() || settings.contains("pinnedPosition"))return 35;
-        openEditor();click("choice-0-arch");
+        openEditor();click("choice-0-cat");
         click("rename");nameField->insert("Другое имя");
         editor.reject();openEditor();
         if(editor.petName()!="Пиксель")return 71;
@@ -873,9 +874,7 @@ int main(int argc,char **argv){
             if(QImage(":/"+draft.keys[0]+"-"+draft.keys[2]+".webp").isNull())return 3;
             preview.apply(draft);
             auto image=preview.body.toImage();
-            // The bunny's ears leave a gap above the centre, the arch is hollow below.
-            int y=draft.keys[0]=="arch"?110:240;
-            if(image.pixelColor(256,y).alpha()==0 || image.pixelColor(0,0).alpha()!=0)return 4;
+            if(image.pixelColor(256,240).alpha()==0 || image.pixelColor(0,0).alpha()!=0)return 4;
         }
         for(auto face:lists[1].toArray()){
             preview.look.keys[1]=face[0].toString();

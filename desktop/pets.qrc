@@ -1,10 +1,4 @@
 <RCC><qresource prefix="/"><file>data.json</file>
-<file alias="arch-glass.webp">assets/surfaces/arch-glass.webp</file>
-<file alias="arch-knit.webp">assets/surfaces/arch-knit.webp</file>
-<file alias="arch-metal.webp">assets/surfaces/arch-metal.webp</file>
-<file alias="arch-pearl.webp">assets/surfaces/arch-pearl.webp</file>
-<file alias="arch-satin.webp">assets/surfaces/arch-satin.webp</file>
-<file alias="arch-velvet.webp">assets/surfaces/arch-velvet.webp</file>
 <file alias="bear-glass.webp">assets/surfaces/bear-glass.webp</file>
 <file alias="bear-knit.webp">assets/surfaces/bear-knit.webp</file>
 <file alias="bear-metal.webp">assets/surfaces/bear-metal.webp</file>
@@ -95,7 +89,6 @@
 <file alias="triangle-pearl.webp">assets/surfaces/triangle-pearl.webp</file>
 <file alias="triangle-satin.webp">assets/surfaces/triangle-satin.webp</file>
 <file alias="triangle-velvet.webp">assets/surfaces/triangle-velvet.webp</file>
-<file alias="arch-knit-mask.png">assets/surfaces/arch-knit-mask.png</file>
 <file alias="bear-knit-mask.png">assets/surfaces/bear-knit-mask.png</file>
 <file alias="bunny-knit-mask.png">assets/surfaces/bunny-knit-mask.png</file>
 <file alias="cat-knit-mask.png">assets/surfaces/cat-knit-mask.png</file>
