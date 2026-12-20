@@ -83,7 +83,8 @@ class PetEditor : public QDialog {
     QLineEdit *hex=nullptr;
     QWidget *pages[5],*tabs,*footer,*indicator;
     QPropertyAnimation *slide;
-    QLabel *values[3];
+    QSlider *menuSize;
+    bool syncingSliders=false;
     bool light=false;
     QColor ink()const{return light?QColor("#19191c"):QColor("#fafafa");}
     QColor mutedIcon()const{return light?QColor("#75757e"):QColor("#96969b");}
@@ -276,10 +277,11 @@ private:
 
     void arrange(){
         const int extra=expanded?110:0;
-        int tools=section==4?303:122+extra;
+        int tools=section==4?303:122+extra+(section==0?42:0);
         int bar=height()-20-44-18-tools-12-44;
         int portrait=qMin(205,qRound((bar-58-28)*320./300));
         preview.previewWidth=qMax(84,portrait);
+        if(section==0)preview.previewWidth=qRound(draft.size*qMin(1.,(bar-58-28)/202.5));
         preview.setGeometry(0,58,460,bar-58-8);
         shuffle->move(392,bar-62);
         tabs->move(23,bar);
@@ -291,6 +293,7 @@ private:
             int g=section/2;
             arrangeGallery(g);
             sliders[g]->parentWidget()->move(6,80+extra);
+            if(section==0)sliders[2]->parentWidget()->move(6,122+extra);
         }
         preview.update();
     }
@@ -346,22 +349,25 @@ private:
         }
     }
 
-    void scale(QWidget *parent,int i,QString label,int low,int high){
+    QSlider *scale(QWidget *parent,int i,QString label,int low,int high){
         auto row=new QWidget(parent);
         row->resize(402,36);
         auto name=new QLabel(label,row);
         name->setProperty("muted",true);
-        name->setGeometry(0,0,100,36);
-        auto slider=sliders[i]=new QSlider(Qt::Horizontal,row);
         int x=i==2?138:74;
+        name->setGeometry(0,0,x-4,36);
+        auto slider=new QSlider(Qt::Horizontal,row);
         slider->setGeometry(x,0,336-x,36);
         slider->setRange(low,high);
         slider->setAccessibleName(label);
-        values[i]=new QLabel(row);
-        values[i]->setProperty("muted",true);
-        values[i]->setGeometry(340,0,62,36);
-        values[i]->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
-        connect(slider,&QSlider::valueChanged,this,[this,i,slider](int n){
+        auto value=new QLabel(row);
+        value->setText(QString::number(low)+(i==2?" пкс":"%"));
+        value->setProperty("muted",true);
+        value->setGeometry(340,0,62,36);
+        value->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        connect(slider,&QSlider::valueChanged,this,[this,i,slider,value](int n){
+            value->setText(QString::number(n)+(i==2?" пкс":"%"));
+            if(syncingSliders)return;
             Look next=draft;
             if(i==0)next.width=n;
             if(i==1)next.face=n;
@@ -370,6 +376,7 @@ private:
             else edit(next);
         });
         connect(slider,&QSlider::sliderReleased,this,[this]{edit(draft);});
+        return slider;
     }
 
     void picker(){
@@ -526,15 +533,17 @@ private:
         custom->setStyleSheet("border-radius:23px;background:"+swatch.name());
     }
     void display(const Look &look){
+        bool resized=draft.size!=look.size;
         bool recolor=draft.color!=look.color || options[2].first()->icon().isNull();
         draft=look;
         refreshIcons(recolor);
-        int nums[]={look.width,look.face,look.size};
-        for(int i=0;i<3;++i){
-            QSignalBlocker block(sliders[i]);
-            sliders[i]->setValue(nums[i]);
-            values[i]->setText(QString::number(nums[i])+(i==2?" пкс":"%"));
-        }
+        syncingSliders=true;
+        sliders[0]->setValue(look.width);
+        sliders[1]->setValue(look.face);
+        sliders[2]->setValue(look.size);
+        menuSize->setValue(look.size);
+        syncingSliders=false;
+        if(resized && section==0)arrange();
         hex->setStyleSheet("");
         hex->setText(look.color.name().toUpper());
         for(auto it=colors.begin();it!=colors.end();++it)
@@ -637,9 +646,11 @@ public:
             preview.mood.clear();
             arrange();
         });
-        choices(0,0);scale(pages[0],0,"Ширина",75,115);
+        choices(0,0);
+        sliders[0]=scale(pages[0],0,"Ширина",75,115);
+        sliders[2]=scale(pages[0],2,"Размер питомца",64,216);
         paletteControls();
-        choices(2,1);scale(pages[2],1,"Размер",65,115);
+        choices(2,1);sliders[1]=scale(pages[2],1,"Размер",65,115);
         choices(3,2);
         auto rest=new QLabel("В покое",pages[4]);
         rest->setGeometry(6,0,190,18);
@@ -661,12 +672,12 @@ public:
         save=button(footer,"Готово","primary",{308,0,106,44});
         save->setDefault(true);
 
-        // Keep desktop-only actions outside the web editor layout.
+        // The context menu mirrors the size control on the shape tab.
         auto sizeAction=new QWidgetAction(&extras);
         auto container=new QWidget;
         container->setFixedSize(414,48);
-        scale(container,2,"Размер питомца",64,216);
-        sliders[2]->parentWidget()->move(6,6);
+        menuSize=scale(container,2,"Размер питомца",64,216);
+        menuSize->parentWidget()->move(6,6);
         sizeAction->setDefaultWidget(container);
         extras.addAction(sizeAction);
         extras.addAction("Зипли",options[0]["arch"],&QPushButton::click);

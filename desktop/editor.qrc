@@ -1,7 +1,7 @@
 <RCC><qresource>
-<file alias="close.svg">../editor/src/features/social/icons/close.svg</file>
-<file alias="undo.svg">../editor/src/features/social/icons/undo.svg</file>
-<file alias="redo.svg">../editor/src/features/social/icons/redo.svg</file>
-<file alias="palette.svg">../editor/src/features/social/icons/palette.svg</file>
-<file alias="check.svg">../editor/src/features/social/icons/check.svg</file>
+<file alias="close.svg">assets/icons/close.svg</file>
+<file alias="undo.svg">assets/icons/undo.svg</file>
+<file alias="redo.svg">assets/icons/redo.svg</file>
+<file alias="palette.svg">assets/icons/palette.svg</file>
+<file alias="check.svg">assets/icons/check.svg</file>
 </qresource></RCC>

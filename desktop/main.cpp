@@ -632,6 +632,11 @@ int main(int argc,char **argv){
         if(editor.minimumSize()!=editor.maximumSize() ||
            (editor.windowFlags()&Qt::WindowMaximizeButtonHint))return 43;
         const QSize fixed=editor.size();
+        if(!sliders[2]->isVisible())return 56;
+        sliders[2]->setValue(90);
+        if(draft.size!=90 || preview.previewWidth!=90 || draft.width!=saved.width)return 58;
+        click("undo");
+        if(draft.size!=saved.size)return 59;
         auto bear=editor.findChild<QPushButton*>("choice-0-bear");
         if(bear->isVisible())return 44;
         click("expand-0");
