@@ -1,0 +1,13 @@
+Source: vibepets
+Section: games
+Priority: optional
+Maintainer: 4epHblu <4epHblu@b1ack.net>
+Build-Depends: debhelper-compat (= 13), qt6-base-dev, qt6-svg-dev, qmake6, libxcb1-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: vibepets
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, qt6-image-formats-plugins, qt6-svg-plugins, libxcb-shape0
+Description: Relaxing on-screen pet
+ Customize a desktop companion using the built-in editor.

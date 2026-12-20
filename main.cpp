@@ -709,6 +709,7 @@ int main(int argc,char **argv){
 #endif
     QApplication app(argc,argv);
     app.setApplicationName("VibePets");
+    app.setApplicationVersion("0.5.3");
     app.setQuitOnLastWindowClosed(false);
     const bool testing=app.arguments().contains("--test");
     const bool verify=app.arguments().size()==3 && app.arguments()[1]=="--test-restore";

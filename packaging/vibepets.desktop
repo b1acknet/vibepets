@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Vibe Pets
+X-AppImage-Version=0.5.3
+Comment=Relaxing on-screen pet
+Comment[ru]=Расслабляющий питомец на экране
+Exec=vibepets
+Icon=vibepets
+Terminal=false
+Categories=Game;Simulation;

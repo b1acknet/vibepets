@@ -45,3 +45,51 @@ make -j2
 - Выход доступен в меню трея и при повторном открытии редактора. Кнопка «Сохранить» сохраняет питомца в pet.ini в каталоге настроек приложения (QStandardPaths::AppConfigLocation). При следующем запуске сразу появляется питомец. Если файл отсутствует или параметры некорректны, откроется редактор. На Linux обычный путь — ~/.config/VibePets/pet.ini.
 
 В data.json сохранены контуры, геометрия глаз, размещение, списки и соответствия реакций из исходного веб-редактора. При сборке pets.qrc встраивает материалы и маски из assets/surfaces, а editor.qrc — значки из assets/icons. Папка веб-редактора для сборки и запуска не требуется. Движения адаптированы из CSS, смена формы использует плавное наложение. Для столкновений используется прямоугольник без учёта вращения. Учитывается рабочая область без системных панелей. Разные коэффициенты масштабирования и зазоры между экранами могут влиять на броски.
+
+## Сборка пакетов из корня проекта на Linux x86_64
+
+Для Debian установите build-essential, debhelper, dpkg-dev, qmake6, qt6-base-dev,
+qt6-svg-dev, libxcb1-dev, qt6-image-formats-plugins и qt6-svg-plugins.
+
+- `dpkg-buildpackage -us -uc` создаёт DEB и исходный пакет в родительской папке.
+  Исходники также устанавливаются в /usr/src/vibepets.
+- `./scripts/build-appimage.sh` создаёт dist/VibePets-x86_64.AppImage.
+  Нужны curl и squashfs-tools с поддержкой zstd. Для Wayland установите
+  qt6-wayland перед сборкой. Совместимость с glibc зависит от системы сборки.
+- `./scripts/build-exe.sh` создаёт dist/VibePets.exe. Дополнительно нужны
+  g++-mingw-w64-x86-64-posix, binutils-mingw-w64-x86-64, nsis и python3-venv.
+  Скрипт скачивает Qt 6.8.3 через aqtinstall. Можно указать абсолютный путь
+  QT_WINDOWS к готовой папке mingw_64. NSIS распаковывает приложение во
+  временный каталог до завершения процесса.
+
+При первой сборке переносимых файлов нужен интернет. Кэш и промежуточные
+файлы остаются в build/. Проверка Linux без графической сессии и FUSE:
+
+```sh
+QT_QPA_PLATFORM=offscreen ./dist/VibePets-x86_64.AppImage --appimage-extract-and-run --test
+```
+
+### macOS из Linux
+
+Скрипт scripts/build-macos.sh собирает Universal 2 (Intel и Apple Silicon).
+Для локальной сборки установите osxcross с macOS SDK из Xcode, добавьте
+его target/bin в PATH. Нужны o64-clang++, oa64-clang++, lipo (или задайте
+LIPO=llvm-lipo-21), rcodesign из apple-codesign, zip, qmake6 и rcc.
+Установите Qt для macOS в кэш проекта из корня репозитория:
+
+```sh
+python3 -m venv build/pkg/env
+build/pkg/env/bin/pip install aqtinstall==3.3.0
+(cd build/pkg && env/bin/aqt install-qt mac desktop 6.8.3 clang_64 -m qtimageformats --archives qtbase qtsvg)
+./scripts/build-macos.sh
+```
+
+Для другой установки задайте QT_MACOS абсолютным путём к каталогу macos.
+Результат — dist/VibePets-macOS.zip с VibePets.app.
+
+Для DMG запустите `./scripts/build-macos.sh --ssh user@mac`.
+Эта команда отправит исходники и ресурсы по SSH на указанный Mac,
+соберёт приложение во временном каталоге и вернёт dist/VibePets.dmg.
+На Mac нужны Xcode с настроенным xcrun и универсальный Qt 6.8.3 с SVG
+и WebP в ~/Qt/6.8.3/macos. На самом Mac можно запустить скрипт без параметров.
+Оба режима используют локальную подпись без Developer ID и нотарификации Apple.
