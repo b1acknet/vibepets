@@ -34,12 +34,12 @@ public:
     Look look;
     QPixmap body,previous;
     QString mood;
-    qint64 stoppedAt=-1;
+    qint64 idleSince=-1;
     QString expression(qint64 now) const {
         if(!mood.isEmpty()) return dataSet["moodFaces"][mood].toString(look.keys[1]);
-        if(stoppedAt>=0){
-            if(now-stoppedAt>=77000) return "closed";
-            if(now-stoppedAt>=67000) return "sleepy";
+        if(idleSince>=0){
+            if(now-idleSince>=77000) return "closed";
+            if(now-idleSince>=67000) return "sleepy";
         }
         return look.keys[1];
     }
@@ -54,7 +54,6 @@ public:
         previous=body;
         change.start();
         look=next;
-        stoppedAt=-1;
         mood.clear();
         QString shape=look.keys[0],finish=look.keys[2];
         body=QPixmap(512,480);
@@ -277,9 +276,9 @@ public:
         if(QWidget::pos()!=target) move(target);
     }
     void mousePressEvent(QMouseEvent *e) override {
+        idleSince=-1;
         if(e->button()==Qt::RightButton){edit();return;}
         if(e->button()!=Qt::LeftButton)return;
-        stoppedAt=-1;
         held=true;dragged=false;
         start=last=e->globalPosition();
         grip=start-pos;
@@ -305,16 +304,12 @@ public:
         place();
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
+        if(e->buttons()==Qt::NoButton)idleSince=age.elapsed();
         if(!held||e->button()!=Qt::LeftButton)return;
         held=false;setCursor(Qt::OpenHandCursor);
         if(sample.elapsed()>85||!dragged)velocity={};
         spin=velocity.x()*.62;
         if(!dragged) react();
-    }
-    void trackRest(qint64 now){
-        if(held || std::abs(velocity.x())>1 || velocity.y()!=0 || std::abs(spin)>1)
-            stoppedAt=-1;
-        else if(stoppedAt<0) stoppedAt=now;
     }
     void tick(){
         double elapsed=qMin(.05,clock.restart()*.001);
@@ -338,7 +333,6 @@ public:
             }
             place();
         }
-        trackRest(age.elapsed());
         update();
     }
 };
@@ -473,7 +467,10 @@ int main(int argc,char **argv){
         return true;
     };
     auto showPet=[&](){
-        if(!active)pet.pos=editor.screen()->availableGeometry().center();
+        if(!active){
+            pet.pos=editor.screen()->availableGeometry().center();
+            pet.idleSince=pet.age.elapsed();
+        }
         active=true;saved=draft;
         editor.hide();
         quit->show();
@@ -571,11 +568,13 @@ int main(int argc,char **argv){
         if(m.step(.005,{40,40},screens)!=3||m.velocity.x()>=0||m.velocity.y()>=0)return 7;
         for(int i=0;i<1500;i++)m.step(.005,{40,40},screens);
         if(m.pos.y()!=559||abs(m.velocity.x())>.1)return 8;
-        pet.velocity={};pet.spin=0;pet.stoppedAt=-1;
-        pet.trackRest(1000);
+        pet.idleSince=1000;
+        QMouseEvent hover(QEvent::MouseMove,QPointF(),pet.pos,Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+        pet.mouseMoveEvent(&hover);
         if(pet.expression(67999)!=saved.keys[1] || pet.expression(68000)!="sleepy" ||
            pet.expression(77999)!="sleepy" || pet.expression(78000)!="closed")return 10;
-        pet.held=true;pet.trackRest(78001);
+        QMouseEvent press(QEvent::MouseButtonPress,QPointF(),pet.pos,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        pet.mousePressEvent(&press);
         if(pet.expression(78001)!=saved.keys[1])return 11;
         pet.last=pet.pos;pet.grip={};pet.velocity={1000,0};pet.sample.start();
         QThread::msleep(10);
@@ -583,6 +582,16 @@ int main(int argc,char **argv){
                           Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
         pet.mouseMoveEvent(&shake);
         if(pet.expression(78002)!="focus")return 12;
+        QMouseEvent release(QEvent::MouseButtonRelease,QPointF(),pet.pos,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        pet.mouseReleaseEvent(&release);
+        auto released=pet.idleSince;
+        if(released<0 || pet.held)return 20;
+        pet.velocity={1000,300};pet.spin=300;
+        pet.tick();
+        if(pet.idleSince!=released)return 21;
+        pet.mousePressEvent(&press);
+        pet.mouseReleaseEvent(&release);
+        if(pet.idleSince<0 || pet.mood.isEmpty())return 22;
         qInfo()<<"OK"<<app.platformName()<<app.screens().size();
         return 0;
     }
