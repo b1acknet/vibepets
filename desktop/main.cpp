@@ -67,6 +67,8 @@ public:
     Look look;
     QPixmap body,previous;
     QPainterPath silhouette;
+    QPolygonF contour;
+    QPointF gaze;
     QString mood;
     qint64 idleSince=-1;
     QString expression(qint64 now) const {
@@ -99,6 +101,7 @@ public:
         mood.clear();
         QString shape=look.keys[0],finish=look.keys[2];
         silhouette=curve(dataSet["outlines"][shape].toString());
+        contour=silhouette.toFillPolygon();
         body=QPixmap(512,480);
         body.fill(Qt::transparent);
         QPainter p(&body);
@@ -189,7 +192,7 @@ public:
         if(u>=1) mood.clear();
         if(asleep(now))u=std::fmod((now-idleSince-80000)/3800.,1.);
         const QString &state=asleep(now)?sleepState:mood;
-        double x=0,y=0,r=angle,s=1,b=impact*(side?-1:1);
+        double x=0,y=0,r=angle+3*gaze.x(),s=1,b=impact*(side?-1:1);
         double fade=qMin(1.,change.elapsed()/340.);
         b+=.075*sin(10*fade)*(1-fade);
         QString rest=look.keys[3];
@@ -280,7 +283,9 @@ public:
         auto face=expression(age.elapsed());
         double z=place["scale"].toDouble(1)*look.face*.01;
         bool idle=state.isEmpty()&&look.keys[3]!="still";
-        p.translate(idle?8*pow(sin(.483*t),5):0,place["offset"].toDouble());
+        const double wander=idle?8*pow(sin(.483*t),5):0;
+        p.translate(wander*(1-gaze.manhattanLength()*.65)+14*gaze.x()*look.width*.01,
+                    place["offset"].toDouble()+10*gaze.y());
         p.scale(z*qMin(1.,look.width*.01),z);
         QColor c=look.color;
         QColor ink=(299*c.red()+587*c.green()+114*c.blue()>155000)?"#151515":"#ffffff";
@@ -592,6 +597,75 @@ public:
             if(abs(velocity.x())<.001)velocity.setX(0);
         }
     }
+    QPointF gazeTarget;
+    qint64 nextGazeSample=0;
+    QPointF lookToward(QPointF cursor,qint64 now){
+        constexpr double reach=77.;
+        const QPointF offset=cursor-pos;
+        if(offset.manhattanLength()>2*(look.size+reach))return {};
+        auto tr=pose(now);
+        tr.scale(look.width*.01,1);
+        tr.translate(-160,-150);
+        const auto local=tr.inverted().map(offset);
+        double distance=0;
+        if(!silhouette.contains(local)){
+            // Measure in screen pixels so narrow and concave shapes react at the edge.
+            double best=reach*reach;
+            for(int i=1;i<contour.size();++i){
+                const auto a=tr.map(contour.at(i-1));
+                const auto edge=tr.map(contour.at(i))-a;
+                const double length2=QPointF::dotProduct(edge,edge);
+                if(!length2)continue;
+                const double t=qBound(0.,QPointF::dotProduct(offset-a,edge)/length2,1.);
+                const auto delta=offset-a-edge*t;
+                best=qMin(best,QPointF::dotProduct(delta,delta));
+            }
+            if(best>=reach*reach)return {};
+            distance=std::sqrt(best);
+        }
+        const double strength=1-distance/reach;
+        const auto direction=local-QPointF(160,150);
+        return direction*(strength*strength*(3-2*strength)/qMax(115.,std::hypot(direction.x(),direction.y())));
+    }
+    // XWayland can keep reporting the last pointer position after a leave.
+    QPoint exitCursor;
+    bool awaitingPointer=false;
+    void leaveEvent(QEvent *event) override {
+        QWidget::leaveEvent(event);
+        if(qApp->platformName()=="xcb" && qEnvironmentVariableIsSet("WAYLAND_DISPLAY")){
+            exitCursor=QCursor::pos();
+            awaitingPointer=true;
+            gazeTarget={};
+        }
+        nextGazeSample=0;
+    }
+    void enterEvent(QEnterEvent *event) override {
+        QWidget::enterEvent(event);
+        awaitingPointer=false;
+        nextGazeSample=0;
+    }
+    void sampleCursor(QPoint cursor,qint64 now){
+        if(awaitingPointer && cursor==exitCursor){
+            gazeTarget={};
+            return;
+        }
+        awaitingPointer=false;
+        gazeTarget=lookToward(cursor,now);
+    }
+    bool followCursor(qint64 now,double elapsed){
+        if(held || !mood.isEmpty() || asleep(now) || abs(spin)>1 ||
+           velocity.manhattanLength()>5 || impact>.01){
+            gazeTarget={};
+        } else if(now>=nextGazeSample){
+            sampleCursor(QCursor::pos(),now);
+            nextGazeSample=now+45;
+        }
+        auto previous=gaze;
+        const double rate=gazeTarget.isNull()?18.:13.;
+        gaze+=(gazeTarget-gaze)*(1-std::exp(-elapsed*rate));
+        if((gazeTarget-gaze).manhattanLength()<.002)gaze=gazeTarget;
+        return previous!=gaze;
+    }
     QString staticFace;
     void tick(){
         const qint64 ns=qMin<qint64>(50000000,clock.nsecsElapsed());
@@ -617,7 +691,8 @@ public:
         if(abs(angle)<.001)angle=0;
         // A still pose can change expression before its sleep animation starts.
         const auto now=age.elapsed();
-        if(look.keys[3]=="still" && mood.isEmpty() && !asleep(now) &&
+        const bool turning=followCursor(now,elapsed);
+        if(!turning && look.keys[3]=="still" && mood.isEmpty() && !asleep(now) &&
            !angle && !impact && change.elapsed()>=340){
             const auto face=expression(now);
             if(staticFace==face)return;
@@ -1017,6 +1092,38 @@ int main(int argc,char **argv){
         input.scale(.81,1.19);
         if(fast.refreshInput(input,false,16) || !fast.refreshInput(input,false,32))return 73;
         if(!fast.refreshInput(input,true,33))return 74;
+        Look still;
+        still.keys[3]="still";
+        fast.apply(still);
+        QThread::msleep(350); // Let the 340 ms shape transition finish before measuring the edge.
+        fast.silhouette=QPainterPath();
+        fast.silhouette.addEllipse(QRectF(0,0,320,300));
+        fast.contour=fast.silhouette.toFillPolygon();
+        const auto center=fast.pos;
+        if(fast.lookToward(center+QPointF(78,0),0).x()<.5 ||
+           fast.lookToward(center-QPointF(78,0),0).x()>-.5 ||
+           fast.lookToward(center-QPointF(0,72),0).y()>-.5 ||
+           !fast.lookToward(center+QPointF(115,115),0).isNull())return 78;
+        // The test ellipse has a horizontal radius of 72 px. Check 76 and 78 px beyond it.
+        const QPoint nearby=center.toPoint()+QPoint(148,0);
+        fast.sampleCursor(nearby,0);
+        if(fast.gazeTarget.x()<=0)return 80;
+        fast.gaze={1,0};
+        fast.sampleCursor(center.toPoint()+QPoint(150,0),0);
+        if(!fast.gazeTarget.isNull())return 81;
+        fast.velocity={};
+        fast.nextGazeSample=500;
+        for(int i=0;i<25;i++)fast.followCursor(i*16,.016);
+        if(!fast.gaze.isNull())return 82;
+        fast.awaitingPointer=true;
+        fast.exitCursor=nearby;
+        fast.sampleCursor(nearby,0);
+        if(!fast.gazeTarget.isNull())return 83;
+        fast.sampleCursor(nearby-QPoint(1,0),0);
+        if(fast.gazeTarget.x()<=0 || fast.awaitingPointer)return 84;
+        fast.held=true;
+        fast.gaze={1,0};
+        if(!fast.followCursor(0,.016) || fast.gaze.x()<=0 || fast.gaze.x()>=1)return 79;
         Motion drop;
         drop.pos={400,100};
         for(int i=0;i<100;i++)drop.step(.005,{40,40},screens);
