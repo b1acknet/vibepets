@@ -45,20 +45,29 @@ public:
     }
     QElapsedTimer age,action,change;
     double angle=0,impact=0;
+    int previewWidth=205;
     bool side=false;
     Portrait(){
         age.start();
         setFixedSize(244,244);
     }
     void apply(const Look &next){
+        if(!body.isNull() && look.keys[0]==next.keys[0] && look.keys[2]==next.keys[2]
+           && look.color==next.color){
+            look=next;
+            mood.clear();
+            update();
+            return;
+        }
         previous=body;
         change.start();
         look=next;
         mood.clear();
         QString shape=look.keys[0],finish=look.keys[2];
         body=QPixmap(512,480);
-        body.fill(look.color);
+        body.fill(Qt::transparent);
         QPainter p(&body);
+        p.fillRect(body.rect(),look.color);
         p.setOpacity(.68);
         p.drawPixmap(body.rect(),QPixmap(":/"+shape+"-"+finish+".webp"));
         p.setOpacity(1);
@@ -113,7 +122,7 @@ public:
     bool asleep(qint64 now) const {return idleSince>=0 && now-idleSince>=80000;}
     QTransform pose(qint64 now){
         QTransform tr;
-        double k=isWindow()?look.size/320.:.53;
+        double k=isWindow()?look.size/320.:previewWidth/320.;
         tr.scale(k,k);
         double t=now*.001;
         double u=action.isValid()?action.elapsed()/(mood=="dance"?1800.:1450.):1;
@@ -158,7 +167,7 @@ public:
         p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
         p.translate(width()/2,height()/2);
         const auto now=age.elapsed();
-        const double t=now*.001, fade=qMin(1.,change.elapsed()/340.);
+        const double fade=qMin(1.,change.elapsed()/340.);
         p.setWorldTransform(pose(now),true);
         const QString &state=asleep(now)?sleepState:mood;
         if(isWindow() && qApp->platformName()=="xcb"){
@@ -176,6 +185,12 @@ public:
             QTransform pixels=QTransform::fromScale(devicePixelRatioF(),devicePixelRatioF());
             updateInput(pixels.map(region));
         }
+        drawPortrait(p,now,fade);
+    }
+
+    void drawPortrait(QPainter &p,qint64 now,double fade){
+        const double t=now*.001;
+        const QString &state=asleep(now)?sleepState:mood;
         p.save();
         p.scale(look.width*.01,1);
         if(fade<1&&!previous.isNull()){
@@ -223,6 +238,52 @@ public:
         }
     }
 };
+
+// Render a neutral pose directly, without animation, rotation or window margins.
+static QPixmap portraitIcon(Look look, int extent, double coverage){
+    look.keys[3]="still";
+    Portrait portrait;
+    portrait.apply(look);
+    QPixmap image(extent,extent);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+    painter.translate(extent/2.,extent/2.);
+    double scale=extent*coverage/320.;
+    painter.scale(scale,scale);
+    portrait.drawPortrait(painter,0,1);
+    return image;
+}
+
+static QRect visibleBounds(const QImage &image){
+    int left=image.width(),top=image.height(),right=-1,bottom=-1;
+    for(int y=0;y<image.height();++y){
+        const auto row=reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for(int x=0;x<image.width();++x){
+            if(qAlpha(row[x])<8)continue;
+            left=qMin(left,x);right=qMax(right,x);
+            top=qMin(top,y);bottom=y;
+        }
+    }
+    return QRect(QPoint(left,top),QPoint(right,bottom));
+}
+
+static QIcon trayIcon(const Look &look){
+    // Leave room for the widest shape before fitting the actual silhouette.
+    auto source=portraitIcon(look,512,.8);
+    auto bounds=visibleBounds(source.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied));
+    if(bounds.isEmpty())return QIcon(source);
+    int span=qMax(bounds.width(),bounds.height());
+    int side=span+2*qRound(span*.03);
+    QPixmap tile(side,side);
+    tile.fill(Qt::transparent);
+    QPainter painter(&tile);
+    painter.drawPixmap(tile.rect().center()-bounds.center(),source);
+    painter.end();
+    return QIcon(tile);
+}
+
+#include "editor.h"
 
 struct Motion {
     QPointF pos,velocity;
@@ -463,81 +524,25 @@ int main(int argc,char **argv){
         QMessageBox::critical(nullptr,"Vibe Pets","Установите модуль WebP для Qt 6.");
         return 1;
     }
-    QDialog editor;
-    editor.setWindowTitle("Vibe Pets");
-    QVBoxLayout layout(&editor);
-    Portrait preview;
-    layout.addWidget(&preview,0,Qt::AlignCenter);
-    QFormLayout form;
-    layout.addLayout(&form);
-    QStringList names={"Форма","Глаза","Материал","В покое","По клику","Ширина","Размер глаз","Размер, пикс."};
-    QList<QComboBox*> boxes;
-    QList<QSlider*> sliders;
-    Look saved,draft;
+    Look logo;
+    logo.keys={"square","pixel","satin","still","random"};
+    logo.color=Qt::black;
+    app.setWindowIcon(QIcon(portraitIcon(logo,512,1.)));
+    PetEditor editor;
+    auto save=editor.save;
+    auto &draft=editor.draft;
+    auto &preview=editor.preview;
+    auto &sliders=editor.sliders;
+    Look saved;
     Pet pet(settings);
-    bool active=false,loading=false;
-    QPushButton color;
-    auto refresh=[&](){
-        if(loading)return;
-        for(int i=0;i<5;i++)draft.keys[i]=boxes[i]->currentData().toString();
-        draft.width=sliders[0]->value();draft.face=sliders[1]->value();draft.size=sliders[2]->value();
-        QPixmap swatch(24,16);swatch.fill(draft.color);
-        color.setIcon(swatch);color.setText(draft.color.name());
-        preview.apply(draft);
-    };
-    for(int i=0;i<5;i++){
-        auto box=new QComboBox;
-        for(auto item:lists[i].toArray())box->addItem(item[1].toString(),item[0].toString());
-        boxes<<box;
-        form.addRow(names[i],box);
-        QObject::connect(box,&QComboBox::currentIndexChanged,refresh);
-    }
-    form.addRow("Цвет",&color);
-    QObject::connect(&color,&QPushButton::clicked,[&](){
-        auto c=QColorDialog::getColor(draft.color,&editor,"Цвет питомца");
-        if(c.isValid()){draft.color=c;refresh();}
-    });
-    for(int i=0;i<3;i++){
-        auto slider=new QSlider(Qt::Horizontal);
-        slider->setRange(i==0?75:i==1?65:64,i==2?216:115);
-        sliders<<slider;
-        auto row=new QHBoxLayout;
-        auto value=new QLabel;
-        value->setMinimumWidth(32);
-        row->addWidget(slider);row->addWidget(value);
-        form.addRow(names[i+5],row);
-        QObject::connect(slider,&QSlider::valueChanged,[&,value](int n){value->setNum(n);refresh();});
-    }
-    QHBoxLayout tools;
-    layout.addLayout(&tools);
-    QPushButton shuffle("Случайный облик"),test("Реакция");
-    tools.addWidget(&shuffle);tools.addWidget(&test);
-    QObject::connect(&test,&QPushButton::clicked,[&](){preview.react();});
-    QObject::connect(&shuffle,&QPushButton::clicked,[&](){
-        loading=true;
-        auto rng=QRandomGenerator::global();
-        for(int i=0;i<3;i++)boxes[i]->setCurrentIndex(rng->bounded(boxes[i]->count()));
-        draft.color=QColor::fromHsv(rng->bounded(360),175,240);
-        loading=false;refresh();
-    });
-    QDialogButtonBox buttons(QDialogButtonBox::Cancel);
-    auto quit=buttons.addButton("Выйти",QDialogButtonBox::DestructiveRole);
-    quit->hide();
-    QObject::connect(quit,&QPushButton::clicked,&app,&QApplication::quit);
-    auto save=buttons.addButton("Создать",QDialogButtonBox::AcceptRole);
-    buttons.button(QDialogButtonBox::Cancel)->setText("Отмена");
-    save->setDefault(true);
-    layout.addWidget(&buttons);
+    bool active=false;
     QMenu menu;
     QSystemTrayIcon tray;
     tray.setContextMenu(&menu);
     tray.setToolTip("Vibe Pets");
     auto openEditor=[&](){
         if(!editor.isVisible()){
-            loading=true;draft=saved;
-            for(int i=0;i<5;i++)boxes[i]->setCurrentIndex(boxes[i]->findData(saved.keys[i]));
-            sliders[0]->setValue(saved.width);sliders[1]->setValue(saved.face);sliders[2]->setValue(saved.size);
-            loading=false;refresh();
+            editor.resetDraft(saved);
             editor.show();
         }
         editor.showNormal();editor.raise();editor.activateWindow();
@@ -547,14 +552,14 @@ int main(int argc,char **argv){
     QObject::connect(&tray,&QSystemTrayIcon::activated,[&](auto reason){
         if(reason==QSystemTrayIcon::Trigger||reason==QSystemTrayIcon::DoubleClick)openEditor();
     });
-    QObject::connect(&buttons,&QDialogButtonBox::rejected,&editor,&QDialog::reject);
+
     QObject::connect(&editor,&QDialog::rejected,[&](){if(!active)app.quit();});
     auto restore=[&](){
         Look look;
         look.keys=settings.value("choices").toStringList();
-        if(look.keys.size()!=boxes.size())return false;
-        for(int i=0;i<boxes.size();++i)
-            if(boxes[i]->findData(look.keys[i])<0)return false;
+        if(look.keys.size()!=5)return false;
+        for(int i=0;i<5;++i)
+            if(!editor.supports(i,look.keys[i]))return false;
         look.color=QColor(settings.value("color").toString());
         if(!look.color.isValid())return false;
         look.width=settings.value("width").toInt();
@@ -578,15 +583,14 @@ int main(int argc,char **argv){
         }
         active=true;saved=draft;
         editor.hide();
-        quit->show();
-        save->setText("Применить");
+
         pet.lastInput={};
         pet.apply(saved);
         pet.setFixedSize(saved.size*2,saved.size*2);
         pet.place();pet.show();pet.raise();
-        tray.setIcon(QIcon(pet.grab()));tray.show();
+        tray.setIcon(trayIcon(saved));tray.show();
     };
-    QObject::connect(&buttons,&QDialogButtonBox::accepted,[&](){
+    QObject::connect(save,&QPushButton::clicked,[&](){
         settings.setValue("choices",draft.keys);
         settings.setValue("color",draft.color.name());
         settings.setValue("width",draft.width);
@@ -605,6 +609,7 @@ int main(int argc,char **argv){
     timer.start(16);
     if(restore())showPet();
     else openEditor();
+    if(app.arguments().contains("--editor"))openEditor();
     if(verify){
         if(pet.pinned!=settings.contains("pinnedPosition") ||
            (pet.pinned && pet.pos.toPoint()!=settings.value("pinnedPosition").toPoint()))return 36;
@@ -614,11 +619,76 @@ int main(int argc,char **argv){
     }
     if(testing){
         if(!editor.isVisible())return 15;
-        boxes[0]->setCurrentIndex(boxes[0]->findData("bear"));
-        draft.color="#123456";
+        if(editor.windowIcon().isNull())return 50;
+        auto logoImage=editor.windowIcon().pixmap(QSize(128,128),1.).toImage();
+        if(logoImage.pixelColor(0,0).alpha()!=0 || logoImage.pixelColor(64,64).lightness()>80 ||
+           logoImage.pixelColor(42,62).lightness()<200)return 51;
+        auto click=[&](QString name){
+            auto button=editor.findChild<QPushButton*>(name);
+            if(!button)qFatal("Missing editor button: %s",qPrintable(name));
+            button->click();
+        };
+        app.processEvents();
+        if(editor.minimumSize()!=editor.maximumSize() ||
+           (editor.windowFlags()&Qt::WindowMaximizeButtonHint))return 43;
+        const QSize fixed=editor.size();
+        auto bear=editor.findChild<QPushButton*>("choice-0-bear");
+        if(bear->isVisible())return 44;
+        click("expand-0");
+        if(!bear->isVisible() || editor.size()!=fixed)return 45;
+        click("expand-0");
+        for(int tab=1;tab<5;++tab){
+            click("tab-"+QString::number(tab));
+            if(editor.size()!=fixed)return 46;
+            if(editor.findChild<QPushButton*>("tab-"+QString::number(tab))->focusPolicy()&Qt::ClickFocus)return 49;
+            if(tab==1){
+                QTimer::singleShot(0,&editor,&QDialog::reject);
+                click("custom-color");
+                if(!editor.isVisible() || draft.color!=saved.color)return 47;
+            }
+        }
+        if(editor.windowType()!=Qt::Window || !(editor.windowFlags()&Qt::FramelessWindowHint))return 37;
+        auto panel=editor.grab().toImage();
+        if(panel.pixelColor(0,0).alpha()!=0 || panel.pixelColor(40,10).alpha()!=255)return 48;
+        click("shuffle");
+        if(draft.keys[0]==saved.keys[0] || draft.keys[1]==saved.keys[1])return 38;
+        const Look beforeTheme=draft;
+        for(bool light:{true,false}){
+            editor.applyTheme(light);
+            auto image=editor.grab().toImage();
+            auto bg=image.pixelColor(image.width()/2,10);
+            if((bg.lightness()>128)!=light || draft.keys!=beforeTheme.keys ||
+               draft.color!=beforeTheme.color)return 53;
+        }
+        click("undo");
+        if(draft.keys!=saved.keys)return 39;
+        click("redo");
+        if(draft.keys==saved.keys)return 40;
+        click("choice-4-dance");
+        if(preview.mood!="dance")return 41;
+        click("choice-0-bear");
+        auto hex=editor.findChild<QLineEdit*>();
+        hex->setText("#123456");
+        hex->textEdited(hex->text());
+        if(draft.color.name()!="#123456")return 42;
         sliders[0]->setValue(92);sliders[1]->setValue(87);sliders[2]->setValue(130);
         save->click();
         app.processEvents();
+        if(tray.icon().isNull())return 52;
+        auto fitsTray=[](const QIcon &icon){
+            auto image=icon.pixmap(QSize(64,64),1.).toImage().convertToFormat(QImage::Format_ARGB32);
+            auto bounds=visibleBounds(image);
+            return qMax(bounds.width(),bounds.height())>=59 &&
+                   image.rect().adjusted(1,1,-1,-1).contains(bounds);
+        };
+        if(!fitsTray(tray.icon()))return 54;
+        for(QJsonValue shape:lists[0].toArray())for(int width:{75,115}){
+            Look sample=saved;
+            sample.keys[0]=shape[0].toString();
+            sample.keys[2]=width==75?"knit":"satin";
+            sample.width=width;
+            if(!fitsTray(trayIcon(sample)))return 55;
+        }
         for(int rotation=0;rotation<360;rotation+=10){
             pet.angle=rotation;
             pet.impact=.19;
@@ -679,14 +749,17 @@ int main(int argc,char **argv){
         mouse(QEvent::MouseButtonRelease,pet.pos,right,Qt::NoButton);
         QThread::msleep(16);pet.tick();
         if(pet.pinned || pet.pos.y()<=destination.y() || settings.contains("pinnedPosition"))return 35;
-        openEditor();boxes[0]->setCurrentIndex(0);editor.reject();openEditor();
+        openEditor();click("choice-0-arch");editor.reject();openEditor();
         if(!active||!tray.isVisible()||draft.keys!=saved.keys||!pet.isVisible())return 2;
         if(QProcess::execute(app.applicationFilePath(),{"--test-restore",folder})!=0)return 16;
         for(auto shape:lists[0].toArray())for(auto material:lists[2].toArray()){
             draft.keys[0]=shape[0].toString();draft.keys[2]=material[0].toString();
             if(QImage(":/"+draft.keys[0]+"-"+draft.keys[2]+".webp").isNull())return 3;
             preview.apply(draft);
-            if(preview.body.toImage().pixelColor(256,110).alpha()==0&&draft.keys[0]!="arch")return 4;
+            auto image=preview.body.toImage();
+            // The bunny's ears leave a gap above the centre, the arch is hollow below.
+            int y=draft.keys[0]=="arch"?110:240;
+            if(image.pixelColor(256,y).alpha()==0 || image.pixelColor(0,0).alpha()!=0)return 4;
         }
         for(auto face:lists[1].toArray()){
             preview.look.keys[1]=face[0].toString();

@@ -4,3 +4,6 @@ TARGET = vibepets
 SOURCES = main.cpp
 RESOURCES = pets.qrc
 msvc:QMAKE_CXXFLAGS += /utf-8
+HEADERS += editor.h
+QT += svg
+RESOURCES += editor.qrc
