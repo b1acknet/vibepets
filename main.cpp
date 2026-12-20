@@ -123,6 +123,10 @@ public:
         p.drawPixmap(0,0,mask);
         update();
     }
+    int reactionDuration() const {return mood=="dance"?1800:1450;}
+    bool reacting() const {
+        return !mood.isEmpty() && action.isValid() && action.elapsed()<reactionDuration();
+    }
     void react(){
         mood=look.keys[4];
         if(mood=="random"){
@@ -131,7 +135,7 @@ public:
         }
         action.restart();
     }
-    void mousePressEvent(QMouseEvent*) override {react();}
+    void mousePressEvent(QMouseEvent*) override {if(!reacting())react();}
     // Only restrict mouse input. Reshaping the visible window during a
     // repaint exposes unpainted strips while the compositor moves it.
     QRegion lastInput;
@@ -188,7 +192,7 @@ public:
         double k=isWindow()?look.size/320.:previewWidth/320.;
         tr.scale(k,k);
         double t=now*.001;
-        double u=action.isValid()?action.elapsed()/(mood=="dance"?1800.:1450.):1;
+        double u=action.isValid()?double(action.elapsed())/reactionDuration():1;
         if(u>=1) mood.clear();
         if(asleep(now))u=std::fmod((now-idleSince-80000)/3800.,1.);
         const QString &state=asleep(now)?sleepState:mood;
@@ -503,6 +507,7 @@ public:
         QPoint target=pos.toPoint()-QPoint(width()/2,height()/2);
         if(QWidget::pos()!=target) move(target);
     }
+    bool ignoreReactionClick=false;
     void mousePressEvent(QMouseEvent *e) override {
         idleSince=-1;
         if(e->button()==Qt::RightButton && (held || pinned)){
@@ -515,6 +520,8 @@ public:
         }
         if(e->button()!=Qt::LeftButton)return;
         pinGesture=false;
+        // A press during a reaction stays ignored even if released after it ends.
+        ignoreReactionClick=reacting();
         held=true;dragged=false;
         compression={};risingFromBelow=false;
         pointer=start=last=e->globalPosition();
@@ -545,10 +552,11 @@ public:
         if(!held||e->button()!=Qt::LeftButton)return;
         if(pointer!=e->globalPosition())mouseMoveEvent(e);
         held=false;setCursor(Qt::OpenHandCursor);
+        const bool trigger=!dragged && !pinGesture && !ignoreReactionClick && !reacting();
         if(pinned){
             velocity={};spin=0;
             savePin();
-            if(!dragged && !pinGesture)react();
+            if(trigger)react();
             return;
         }
         if(sample.elapsed()>85||!dragged)velocity={};
@@ -561,7 +569,7 @@ public:
         remainderNs=0;
         launch(dragged?compression:QPointF(),look.size*150./320,screens);
         spin=velocity.x()*.46;
-        if(!dragged && !pinGesture) react();
+        if(trigger)react();
     }
     void advance(qint64 ns,QPointF half,const QList<QRect>& screens){
         // Integer accumulation keeps collision timings identical across frame rates.
@@ -709,7 +717,7 @@ int main(int argc,char **argv){
 #endif
     QApplication app(argc,argv);
     app.setApplicationName("VibePets");
-    app.setApplicationVersion("0.5.3");
+    app.setApplicationVersion(QStringLiteral(VIBEPETS_VERSION));
     app.setQuitOnLastWindowClosed(false);
     const bool testing=app.arguments().contains("--test");
     const bool verify=app.arguments().size()==3 && app.arguments()[1]=="--test-restore";
@@ -1201,6 +1209,22 @@ int main(int argc,char **argv){
         pet.mousePressEvent(&press);
         pet.mouseReleaseEvent(&release);
         if(pet.idleSince<0 || pet.mood.isEmpty())return 22;
+        pet.look.keys[4]="dance";
+        pet.mood.clear();
+        mouse(QEvent::MouseButtonPress,pet.pos,left,left);
+        mouse(QEvent::MouseButtonRelease,pet.pos,left,Qt::NoButton);
+        if(pet.mood!="dance")return 85;
+        pet.look.keys[4]="joy";
+        mouse(QEvent::MouseButtonPress,pet.pos,left,left);
+        mouse(QEvent::MouseButtonRelease,pet.pos,left,Qt::NoButton);
+        if(pet.mood!="dance")return 86;
+        mouse(QEvent::MouseButtonPress,pet.pos,left,left);
+        pet.mood.clear(); // Reaction ends while the button is down.
+        mouse(QEvent::MouseButtonRelease,pet.pos,left,Qt::NoButton);
+        if(!pet.mood.isEmpty())return 87;
+        mouse(QEvent::MouseButtonPress,pet.pos,left,left);
+        mouse(QEvent::MouseButtonRelease,pet.pos,left,Qt::NoButton);
+        if(pet.mood!="joy")return 88;
         qInfo()<<"OK"<<app.platformName()<<app.screens().size();
         return 0;
     }

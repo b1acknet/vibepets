@@ -1,7 +1,7 @@
 Unicode true
-VIProductVersion "0.5.3.0"
-VIAddVersionKey "FileVersion" "0.5.3"
-VIAddVersionKey "ProductVersion" "0.5.3"
+VIProductVersion "${NUMERIC}.0"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "Vibe Pets"
 VIAddVersionKey "LegalCopyright" "Vibe Pets"
 Name "Vibe Pets"

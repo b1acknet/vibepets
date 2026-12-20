@@ -2,11 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
+version=$(scripts/version.sh)
 mkdir -p dist build
 work=$(mktemp -d "$root/build/macos.XXXXXX")
 if [[ ${1:-} == --ssh ]]; then
   host=${2:?Укажите user@mac}
-  tar cf - assets *.qrc *.cpp *.h *.json packaging/{Info.plist,vibepets.icns} scripts/build-macos.sh |
+  echo "$version" > "$work/VERSION"
+  tar cf - assets *.qrc *.cpp *.h *.json packaging/{Info.plist,vibepets.icns} scripts/build-macos.sh scripts/version.sh -C "$work" VERSION |
     ssh -T -- "$host" 'set -eu
       tmp=$(mktemp -d)
       trap '\''rm -rf "$tmp"'\'' EXIT
@@ -39,7 +41,8 @@ fi
 app=$work/VibePets.app
 contents=$app/Contents
 mkdir -p "$contents"/{MacOS,Resources,Frameworks,PlugIns/{platforms,imageformats,styles}}
-cp packaging/Info.plist "$contents/"
+numeric=$(scripts/version.sh --numeric)
+sed "s/@NUMERIC@/$numeric/g;s/@VERSION@/$version/g" packaging/Info.plist > "$contents/Info.plist"
 cp packaging/vibepets.icns "$contents/Resources/"
 printf '[Paths]\nPlugins = PlugIns\n' > "$contents/Resources/qt.conf"
 flags=(-F"$qt/lib")
@@ -67,7 +70,7 @@ for arch in x86_64 arm64; do
   else
     compiler=(o64-clang++)
   fi
-  "${compiler[@]}" -std=c++17 -mmacosx-version-min=12.0 -O2 -DQT_NO_DEBUG \
+  "${compiler[@]}" -std=c++17 "-DVIBEPETS_VERSION=\"$version\"" -mmacosx-version-min=12.0 -O2 -DQT_NO_DEBUG \
     main.cpp "$work/"*.cpp "${flags[@]}" -Wl,-rpath,@executable_path/../Frameworks \
     -o "$work/$arch"
 done

@@ -3,19 +3,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/pkg dist
 root=$PWD
+version=$(scripts/version.sh)
 runtime=$root/build/pkg/runtime
 if [[ ! -s $runtime ]]; then
   curl -fsSL https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 -o "$runtime"
 fi
 work=$(mktemp -d "$root/build/linux.XXXXXX")
 cd "$work"
-qmake6 "$root/pets.pro" CONFIG+=release
+qmake6 "$root/pets.pro" CONFIG+=release "PET_VERSION=$version"
 make -j"${JOBS:-3}"
 app=$work/AppDir
 mkdir -p "$app"/usr/{bin,lib,plugins/{platforms,imageformats},share/{applications,icons/hicolor/512x512/apps}}
 cp vibepets "$app/usr/bin/"
 cp "$root"/packaging/vibepets.{desktop,png} "$app/"
 cd "$app"
+echo "X-AppImage-Version=$version" >> vibepets.desktop
 cp vibepets.desktop usr/share/applications/
 cp vibepets.png usr/share/icons/hicolor/512x512/apps/
 ln -s vibepets.png .DirIcon

@@ -11,4 +11,5 @@ override_dh_auto_install:
 	install -Dm644 packaging/vibepets.png debian/vibepets/usr/share/icons/hicolor/512x512/apps/vibepets.png
 	mkdir -p debian/vibepets/usr/src/vibepets/debian
 	cp -r assets packaging scripts *.cpp *.h *.json *.pro *.qrc README.md debian/vibepets/usr/src/vibepets/
+	scripts/version.sh > debian/vibepets/usr/src/vibepets/VERSION
 	cp -r debian/control debian/changelog debian/rules debian/source debian/vibepets/usr/src/vibepets/debian/

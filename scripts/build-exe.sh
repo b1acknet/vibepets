@@ -3,6 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/pkg dist
 root=$PWD
+version=$(scripts/version.sh)
+numeric=$(scripts/version.sh --numeric)
 cache=$root/build/pkg
 if [[ -d $cache/cross/usr ]]; then
   export PATH="$cache/cross/usr/bin:$PATH" NSISDIR="$cache/cross/usr/share/nsis"
@@ -24,7 +26,7 @@ $prefix-windres --preprocessor="$prefix-cpp-posix" app.rc -O coff -o icon.o
 for name in pets editor; do
   "$(qmake6 -query QT_HOST_LIBEXECS)/rcc" --no-compress -name "$name" "$root/$name.qrc" -o "$name.cpp"
 done
-"$cxx" -std=c++17 -O2 -s -mwindows -DUNICODE -D_UNICODE -DQT_NO_DEBUG \
+"$cxx" -std=c++17 "-DVIBEPETS_VERSION=\"$version\"" -O2 -s -mwindows -DUNICODE -D_UNICODE -DQT_NO_DEBUG \
   -I"$qt/include" -I"$qt/include/"Qt{Widgets,Gui,Core,Svg} \
   "$root/main.cpp" pets.cpp editor.cpp icon.o -L"$qt/lib" \
   -lmingw32 -lQt6EntryPoint -lshell32 -lQt6Widgets -lQt6Svg -lQt6Gui -lQt6Core -o app/vibepets.exe
@@ -35,5 +37,5 @@ done
 cp "$qt/plugins/platforms/qwindows.dll" app/platforms/
 cp "$qt/plugins/imageformats/"q{webp,svg,ico,jpeg}.dll app/imageformats/
 cp "$qt/plugins/styles/qmodernwindowsstyle.dll" app/styles/
-makensis -V2 portable.nsi
+makensis -V2 "-DVERSION=$version" "-DNUMERIC=$numeric" portable.nsi
 mv VibePets.exe "$root/dist/"
