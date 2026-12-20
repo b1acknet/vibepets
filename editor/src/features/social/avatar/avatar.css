@@ -1,0 +1,355 @@
+.portrait {
+  width: var(--portrait-size);
+  aspect-ratio: 320 / 300;
+  flex: none;
+  position: relative;
+}
+
+.avatar {
+  --morph: 0.59s cubic-bezier(0.3, 0.04, 0.18, 1.15);
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  transition: color 0.32s;
+}
+
+@supports (animation-timing-function: linear(0, 1)) {
+  .avatar {
+    --morph: 0.64s
+      linear(
+        0,
+        0.027 4%,
+        0.122 9%,
+        0.31 15%,
+        0.72 25%,
+        0.948 34%,
+        1.045 42%,
+        1.066 48%,
+        1.039 57%,
+        0.996 70%,
+        0.988 76%,
+        0.995 86%,
+        1
+      );
+  }
+}
+.elastic-pose {
+  transform-origin: 160px 150px;
+}
+.shell {
+  transition: d var(--morph);
+}
+.pigment {
+  transition: fill 0.34s ease-in-out;
+}
+.avatar-body {
+  isolation: isolate;
+}
+.old-surface,
+.new-surface {
+  mix-blend-mode: plus-lighter;
+  animation: surface-in 0.34s ease-in-out both;
+}
+.old-surface {
+  animation-name: surface-out;
+}
+@keyframes surface-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes surface-in {
+  from {
+    opacity: 0;
+  }
+}
+.alive .features {
+  filter: drop-shadow(0 1px 1px #0002) drop-shadow(0 3px 4px #0f04173a);
+}
+
+.avatar-body,
+.features {
+  transform-origin: 160px 150px;
+  transition: transform var(--morph);
+}
+
+/* Never replace an eye node. A new expression continues from the interpolated contour. */
+.avatar .eye-shape {
+  transition: d var(--morph);
+}
+.avatar .eye {
+  transition: transform var(--morph);
+}
+.avatar .glimmer {
+  transition: opacity 0.24s;
+}
+.alive .eyes {
+  transition: translate 0.36s var(--ease);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: blink 6.7s ease-in-out infinite;
+}
+
+.alive[data-mood='idle'] .features {
+  animation: look 13s 1.2s ease-in-out infinite;
+}
+.alive .eyes:is([data-face='happy'], [data-face='closed'], [data-face='laugh']) {
+  animation: none;
+}
+.mood-pose {
+  transform-origin: 160px 190px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .alive[data-mood='working'] .mood-pose {
+    animation: concentrate 2.45s ease-in-out infinite;
+  }
+  .alive[data-mood='working'] .features {
+    animation: read-lines 2.45s ease-in-out infinite;
+  }
+  .alive[data-mood='curious'] .mood-pose {
+    animation: listen 4.2s ease-in-out infinite;
+  }
+  .alive[data-mood='curious'] .eyes {
+    translate: 0 10px;
+  }
+  .alive[data-mood='surprised'] .mood-pose {
+    animation: surprise 1.3s var(--ease);
+  }
+  .alive[data-mood='joy'] .mood-pose {
+    animation: rejoice 1.32s ease-in-out;
+  }
+  .alive[data-mood='sleeping'] .mood-pose {
+    animation: breathe 3.8s ease-in-out infinite;
+  }
+  .alive[data-mood='sleeping'] .eyes {
+    translate: 0 8px;
+  }
+  .sleep-sign path,
+  .joy-sign path {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .sleep-sign path {
+    animation: drift-up 3.8s ease-in-out infinite;
+  }
+  .sleep-sign path + path {
+    animation-delay: 0.4s;
+    opacity: 0;
+  }
+  .joy-sign path {
+    animation: twinkle 1.45s 0.06s ease-in-out both;
+  }
+  .joy-sign path + path {
+    animation-delay: 0.21s;
+  }
+}
+
+@keyframes concentrate {
+  0%,
+  100% {
+    transform: none;
+  }
+  36% {
+    transform: translateY(6px) scale(1.015, 0.98) rotate(-3deg);
+  }
+  74% {
+    transform: translateY(-5px) rotate(3deg);
+  }
+}
+@keyframes read-lines {
+  0%,
+  100% {
+    translate: 0;
+  }
+  13%,
+  24% {
+    translate: -12px 3px;
+  }
+  39%,
+  45% {
+    translate: 11px 3px;
+  }
+  54%,
+  63% {
+    translate: -11px 11px;
+  }
+  80%,
+  88% {
+    translate: 10px 11px;
+  }
+}
+@keyframes listen {
+  0%,
+  100% {
+    transform: none;
+  }
+  18%,
+  46% {
+    transform: rotate(-7deg) translateY(4px);
+  }
+  64%,
+  84% {
+    transform: rotate(4deg) translateY(-2px);
+  }
+}
+@keyframes surprise {
+  0%,
+  100% {
+    transform: none;
+  }
+  12% {
+    transform: scale(1.05, 0.94);
+  }
+  32% {
+    transform: translateY(-19px) scale(0.97, 1.08);
+  }
+  55% {
+    transform: translateY(2px) scale(1.04, 0.96);
+  }
+  76% {
+    transform: rotate(-4deg);
+  }
+}
+@keyframes rejoice {
+  0%,
+  100% {
+    transform: none;
+  }
+  13%,
+  55% {
+    transform: translateY(5px) scale(1.07, 0.91);
+  }
+  32% {
+    transform: translateY(-24px) rotate(-7deg) scale(0.96, 1.04);
+  }
+  72% {
+    transform: translateY(-13px) rotate(6deg);
+  }
+  87% {
+    transform: scale(1.025, 0.97);
+  }
+}
+@keyframes breathe {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: translateY(10px) rotate(4deg) scale(1.025, 0.95);
+  }
+}
+@keyframes drift-up {
+  0%,
+  100% {
+    transform: translate(-6px, 9px) scale(0.65);
+    opacity: 0;
+  }
+  38% {
+    opacity: 1;
+  }
+  85% {
+    transform: translate(10px, -19px) scale(1.1);
+    opacity: 0;
+  }
+}
+@keyframes twinkle {
+  0%,
+  100% {
+    transform: scale(0) rotate(-24deg);
+    opacity: 0;
+  }
+  24%,
+  68% {
+    transform: scale(1) rotate(14deg);
+    opacity: 1;
+  }
+}
+
+@keyframes blink {
+  0%,
+  28%,
+  31%,
+  89%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  29.5%,
+  90.5% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes look {
+  0%,
+  19%,
+  32%,
+  62%,
+  79%,
+  100% {
+    translate: 0;
+  }
+  22%,
+  29% {
+    translate: -3px 1px;
+  }
+  66%,
+  75% {
+    translate: 3px -1px;
+  }
+}
+.alive[data-rest='still'][data-mood='idle'] :is(.eyes, .features) { animation: none }
+@media (prefers-reduced-motion: no-preference) {
+ .alive[data-mood='idle'][data-rest='float'] .mood-pose {animation: pet-float 4s ease-in-out infinite}
+ .alive[data-mood='idle'][data-rest='sway'] .mood-pose {animation: pet-sway 5s ease-in-out infinite}
+ .alive[data-mood='idle'][data-rest='breathe'] .mood-pose {animation: breathe 3.8s ease-in-out infinite}
+ .alive[data-mood='wink'] .mood-pose {animation: pet-wink 1.4s ease-in-out}
+ .alive[data-mood='love'] .mood-pose {animation: pet-pulse 1.5s ease-in-out}
+ .alive[data-mood='dance'] .mood-pose {animation: pet-dance .9s ease-in-out 2}
+ .alive[data-mood='spin'] .mood-pose {transform-origin:160px 150px;animation: pet-spin 1.4s cubic-bezier(.36,0,.2,1)}
+ .alive[data-mood='laugh'] .mood-pose {animation: pet-laugh .34s ease-in-out 4}
+ .alive[data-mood='nod'] .mood-pose {animation: pet-nod .66s ease-in-out 2}
+ .alive[data-mood='nod'] .eyes {translate:0 12px}
+ .alive[data-mood='bounce'] .mood-pose {animation: pet-bounce 1.45s ease-in-out}
+}
+@keyframes pet-float {
+  50% { transform: translateY(-13px) rotate(2deg) }
+}
+@keyframes pet-sway {
+  25% {transform: rotate(-6deg)}
+  75% {transform: rotate(6deg)}
+}
+@keyframes pet-wink {
+  24%,56% {transform:rotate(11deg) translate(5px,-8px)}
+  79% {transform:rotate(-3deg)}
+}
+@keyframes pet-pulse {
+  16%,51% {transform:scale(1.11) translateY(-6px)}
+  32%,70% {transform:scale(.97)}
+}
+@keyframes pet-dance {
+  22% {transform:translate(-12px,-12px) rotate(-13deg)}
+  50% {transform:translateY(4px) scale(1.04,.93)}
+  78% {transform:translate(12px,-12px) rotate(13deg)}
+}
+@keyframes pet-spin {
+  15% {transform:rotate(-20deg) scale(.93)}
+  60% {transform:rotate(367deg) scale(.92)}
+  82% {transform:rotate(356deg) scale(1.04)}
+  100% {transform:rotate(360deg)}
+}
+@keyframes pet-laugh {
+  35% {transform:translateY(-9px) rotate(-3deg)}
+  75% {transform:translateY(3px) scale(1.04,.95) rotate(2deg)}
+}
+@keyframes pet-nod {
+  46% {transform:translateY(10px) scale(1.025,.91)}
+  77% {transform:translateY(-4px) scale(.99,1.02)}
+}
+@keyframes pet-bounce {
+  12%,59% {transform:translateY(9px) scale(1.08,.87)}
+  33% {transform:translateY(-42px) scale(.96,1.05) rotate(-5deg)}
+  72% {transform:translateY(-14px) rotate(3deg)}
+  85% {transform:translateY(4px) scale(1.025,.965)}
+}

@@ -1,0 +1,21 @@
+.pet-motions {display:grid; gap:14px;}
+.pet-motions h3 {margin:0 6px;font-size:14px;font-weight:550}
+.pet-motions button {display:flex;align-items:center;justify-content:center;gap:4px;color:#b8b8bf;background:#222225;border-radius:16px;min-height:36px;font-size:clamp(11px,3vw,13px);transition:background .22s,color .22s,scale .25s var(--spring)}
+.pet-motions button:hover {background:#323236;color:white}
+.pet-motions button:active {scale:.95}
+.pet-motions button[aria-pressed=true] {background:#0088ff29;color:#62baff}
+.pet-rest {display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.pet-rest button {padding:0 8px;flex:auto}
+.reaction-heading {display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.reaction-heading button {padding:0 12px}
+.pet-reactions {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.pet-reactions button {flex-direction:column;padding:7px 0;letter-spacing:-.02em}
+.pet-reactions svg {width:34px;height:23px}
+@media (max-width: 425px){
+  .pet-reactions {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .pet-rest button {min-width:28%}
+}
+@media (max-height:740px) {
+  .look-editor:has(.pet-motions) .portrait{width:125px}
+  .look-editor:has(.pet-motions) .preview {padding-block:3px}
+}

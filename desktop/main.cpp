@@ -1,5 +1,10 @@
 #include <QtWidgets>
 #include <cmath>
+#ifdef Q_OS_LINUX
+#if QT_CONFIG(xcb)
+#include <xcb/xcb.h>
+#endif
+#endif
 
 QJsonObject dataSet;
 QHash<QString,QPainterPath> paths;
@@ -81,8 +86,37 @@ public:
         action.restart();
     }
     void mousePressEvent(QMouseEvent*) override {react();}
+    // Only restrict mouse input. Reshaping the visible window during a
+    // repaint exposes unpainted strips while the compositor moves it.
+    QRegion lastInput;
+    void updateInput(const QRegion &region){
+#ifdef Q_OS_LINUX
+#if QT_CONFIG(xcb)
+        if(region==lastInput || !isVisible())return;
+        auto x11=qApp->nativeInterface<QNativeInterface::QX11Application>();
+        using Rectangles=xcb_void_cookie_t(*)(xcb_connection_t*,uint8_t,uint8_t,uint8_t,
+            xcb_window_t,int16_t,int16_t,uint32_t,const xcb_rectangle_t*);
+        static auto setShape=reinterpret_cast<Rectangles>(
+            QLibrary::resolve("xcb-shape",0,"xcb_shape_rectangles"));
+        if(!x11 || !setShape)return;
+        QList<xcb_rectangle_t> rects;
+        for(const QRect &r:region)
+            rects.append(xcb_rectangle_t{int16_t(r.x()),int16_t(r.y()),
+                                         uint16_t(r.width()),uint16_t(r.height())});
+        constexpr uint8_t replace=0,input=2,unsorted=0;
+        setShape(x11->connection(),replace,input,unsorted,winId(),0,0,rects.size(),rects.constData());
+        lastInput=region;
+#endif
+#endif
+        Q_UNUSED(region);
+    }
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
+        if(isWindow()){
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+            p.fillRect(rect(),Qt::transparent);
+            p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        }
         p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
         p.translate(width()/2,height()/2);
         double k=isWindow()?look.size/320.:.53;
@@ -128,7 +162,8 @@ public:
             region+=QRegion(stroke.createStroke(outline).toFillPolygon().toPolygon());
             if(look.keys[0]=="arch") region+=QRegion(tr.mapRect(QRectF(52,116,216,170)).toRect());
             if(!mood.isEmpty()) region+=QRegion(p.worldTransform().mapRect(QRectF(83,-170,116,100)).toRect());
-            if(region!=mask()) setMask(region);
+            QTransform pixels=QTransform::fromScale(devicePixelRatioF(),devicePixelRatioF());
+            updateInput(pixels.map(region));
         }
         p.save();
         p.scale(look.width*.01,1);
@@ -443,7 +478,7 @@ int main(int argc,char **argv){
         editor.hide();
         quit->show();
         save->setText("Применить");
-        pet.clearMask();
+        pet.lastInput={};
         pet.apply(saved);
         pet.setFixedSize(saved.size*2,saved.size*2);
         pet.place();pet.show();pet.raise();
@@ -480,6 +515,21 @@ int main(int argc,char **argv){
         sliders[0]->setValue(92);sliders[1]->setValue(87);sliders[2]->setValue(130);
         save->click();
         app.processEvents();
+        for(int rotation=0;rotation<360;rotation+=10){
+            pet.angle=rotation;
+            pet.impact=.19;
+            pet.side=rotation%20==0;
+            pet.repaint();
+            auto frame=pet.grab().toImage();
+            if(!pet.mask().isEmpty() || !frame.hasAlphaChannel())return 17;
+            for(int i=0;i<frame.width();++i){
+                int end=frame.width()-1;
+                if(qAlpha(frame.pixel(i,0)) || qAlpha(frame.pixel(i,end)) ||
+                   qAlpha(frame.pixel(0,i)) || qAlpha(frame.pixel(end,i)))return 18;
+            }
+        }
+        if(app.platformName()=="xcb" && pet.lastInput.isEmpty())return 19;
+        pet.angle=pet.impact=0;
         if(app.screens().size()>=2){
             auto from=pet.pos;
             auto to=QPointF(app.screens()[1]->availableGeometry().center());
