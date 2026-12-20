@@ -6,7 +6,23 @@ static QIcon glyph(QString name,QColor ink=Qt::white){
     pix.fill(Qt::transparent);
     QPainter p(&pix);
     p.setRenderHint(QPainter::Antialiasing);
-    if(name=="dice" || name=="more" || name=="up"){
+    if(name=="pencil"){
+        p.scale(3,3);
+        p.setPen(QPen(ink,1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        QPainterPath pencil;
+        pencil.moveTo(3.3,19.8);
+        pencil.lineTo(4.2,15.9);
+        pencil.quadTo(4.3,15.3,4.8,14.8);
+        pencil.lineTo(15.7,3.9);
+        pencil.cubicTo(18.3,1.3,22.7,5.7,20.1,8.3);
+        pencil.lineTo(9.2,19.2);
+        pencil.quadTo(8.7,19.7,8.1,19.8);
+        pencil.lineTo(4.2,20.7);
+        pencil.quadTo(3,21,3.3,19.8);
+        pencil.closeSubpath();
+        p.drawPath(pencil);
+        p.drawLine(QPointF(13.8,5.8),QPointF(18.2,10.2));
+    }else if(name=="dice" || name=="more" || name=="up"){
         p.scale(3,3);
         p.translate(12,12);
         p.setPen(QPen(ink,1.8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
@@ -74,6 +90,84 @@ public:
     }
 };
 
+// Keep the slider as the single source of truth. Partial input does not
+// change the portrait or create undo entries.
+class SliderValue : public QLineEdit {
+    QSlider *slider;
+    QString unit;
+    bool firstClick=false;
+
+    void sync(){
+        setText(QString::number(slider->value()));
+    }
+    void changeEvent(QEvent *event)override{
+        QLineEdit::changeEvent(event);
+        if(event->type()==QEvent::FontChange)
+            setTextMargins(0,0,fontMetrics().horizontalAdvance(unit),0);
+    }
+    void paintEvent(QPaintEvent *event)override{
+        QLineEdit::paintEvent(event);
+        QPainter painter(this);
+        painter.setPen(palette().color(QPalette::Text));
+        painter.drawText(rect(),Qt::AlignRight|Qt::AlignVCenter,unit);
+    }
+    void focusInEvent(QFocusEvent *event)override{
+        QLineEdit::focusInEvent(event);
+        firstClick=event->reason()==Qt::MouseFocusReason;
+        sync();
+        selectAll();
+        // Toolbar buttons deliberately keep keyboard focus on mouse clicks.
+        qApp->installEventFilter(this);
+    }
+    bool eventFilter(QObject *target,QEvent *event)override{
+        if(event->type()==QEvent::MouseButtonPress && target!=this && hasFocus())
+            clearFocus();
+        return QLineEdit::eventFilter(target,event);
+    }
+    void mousePressEvent(QMouseEvent *event)override{
+        if(firstClick && event->button()==Qt::LeftButton){
+            firstClick=false;
+            selectAll();
+            event->accept();
+            return;
+        }
+        firstClick=false;
+        QLineEdit::mousePressEvent(event);
+    }
+    void focusOutEvent(QFocusEvent *event)override{
+        qApp->removeEventFilter(this);
+        if(!text().isEmpty())slider->setValue(text().toInt());
+        QLineEdit::focusOutEvent(event);
+        sync();
+    }
+    void keyPressEvent(QKeyEvent *event)override{
+        switch(event->key()){
+        case Qt::Key_Escape:
+            sync();
+            clearFocus();
+            break;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+            clearFocus();
+            break;
+        default:
+            QLineEdit::keyPressEvent(event);
+        }
+    }
+public:
+    SliderValue(QSlider *control,QString suffix):QLineEdit(control->parentWidget()),slider(control),unit(suffix){
+        setObjectName("sliderValue");
+        setFrame(false);
+        setTextMargins(0,0,fontMetrics().horizontalAdvance(unit),0);
+        setAccessibleName(slider->accessibleName());
+        setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        setValidator(new QRegularExpressionValidator(QRegularExpression("[0-9]{1,3}"),this));
+        setAccessibleDescription(QString("%1–%2%3").arg(slider->minimum()).arg(slider->maximum()).arg(unit));
+        connect(slider,&QSlider::valueChanged,this,&SliderValue::sync);
+        sync();
+    }
+};
+
 class PetEditor : public QDialog {
     QMap<QString,QPushButton*> options[5], colors;
     QList<Look> history;
@@ -81,6 +175,9 @@ class PetEditor : public QDialog {
     bool expanded=false;
     QPushButton *undo,*redo,*shuffle,*custom,*more[2]={};
     QLineEdit *hex=nullptr;
+    QLabel *title,*suffix;
+    QLineEdit *nameField;
+    QString nameDraft;
     QWidget *pages[5],*tabs,*footer,*indicator;
     QPropertyAnimation *slide;
     QSlider *menuSize;
@@ -128,7 +225,8 @@ public:
         QString css=R"(
           QDialog#picker {background:#151516;border-radius:34px;}
           QLabel,QPushButton,QLineEdit {color:#fafafa;font-size:14px;}
-          QLabel#title {font-size:21px;font-weight:550;}
+          QLabel#title,QLabel#suffix,QLineEdit#petName {font-size:21px;font-weight:550;}
+          QLineEdit#petName {padding:0 10px;}
           QPushButton {border:0;background:transparent;padding:0;}
           QPushButton[role=circle] {background:#27272a;border-radius:20px;}
           QPushButton[role=circle]:hover {background:#39393d;}
@@ -177,6 +275,9 @@ public:
           QLineEdit {background:#eff0f4;color:#19191c;}
           QSlider::groove:horizontal {background:#d8d9de;}
           QSlider::handle:horizontal {border:1px solid #c1c2c9;width:18px;}
+        )";
+        css+=R"(
+          QLineEdit#sliderValue {background:transparent;font-size:14px;border:none;padding:0;}
         )";
         setStyleSheet(css);
         for(auto b:findChildren<QPushButton*>()){
@@ -360,13 +461,9 @@ private:
         slider->setGeometry(x,0,336-x,36);
         slider->setRange(low,high);
         slider->setAccessibleName(label);
-        auto value=new QLabel(row);
-        value->setText(QString::number(low)+(i==2?" пкс":"%"));
-        value->setProperty("muted",true);
-        value->setGeometry(340,0,62,36);
-        value->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
-        connect(slider,&QSlider::valueChanged,this,[this,i,slider,value](int n){
-            value->setText(QString::number(n)+(i==2?" пкс":"%"));
+        auto value=new SliderValue(slider,i==2?" пкс":"%");
+        value->setGeometry(338,2,64,32);
+        connect(slider,&QSlider::valueChanged,this,[this,i,slider](int n){
             if(syncingSliders)return;
             Look next=draft;
             if(i==0)next.width=n;
@@ -487,6 +584,7 @@ private:
         label->setProperty("muted",true);
         label->setGeometry(6,80,150,36);
         hex=new QLineEdit(pages[1]);
+        hex->setObjectName("hex");
         hex->setGeometry(290,80,118,36);
         hex->setAlignment(Qt::AlignCenter);
         hex->setAccessibleName("Код цвета");
@@ -499,6 +597,14 @@ private:
         });
     }
     bool eventFilter(QObject *object,QEvent *event) override {
+        if(object==nameField && event->type()==QEvent::KeyPress){
+            int key=static_cast<QKeyEvent*>(event)->key();
+            if(key==Qt::Key_Escape || key==Qt::Key_Return || key==Qt::Key_Enter){
+                if(key==Qt::Key_Escape)nameField->setText(nameDraft);
+                finishRename();
+                return true;
+            }
+        }
         if(object==hex && event->type()==QEvent::FocusOut){
             hex->setText(draft.color.name().toUpper());
             hex->setStyleSheet("");
@@ -508,6 +614,31 @@ private:
             if(key==Qt::Key_Return || key==Qt::Key_Enter){hex->clearFocus();return true;}
         }
         return QDialog::eventFilter(object,event);
+    }
+
+    void showName(){
+        title->ensurePolished();
+        suffix->ensurePolished();
+        const auto metrics=title->fontMetrics();
+        int gap=metrics.horizontalAdvance(' ');
+        int tail=metrics.horizontalAdvance("Pet")+3;
+        int available=310-gap-tail;
+        title->setText(metrics.elidedText(nameDraft,Qt::ElideRight,available));
+        int width=qMin(available,metrics.horizontalAdvance(title->text()));
+        title->setGeometry(74,18,width+2,40);
+        suffix->setGeometry(74+width+gap,18,tail,40);
+        title->show();
+    }
+
+    void finishRename(){
+        if(nameField->isHidden())return;
+        nameDraft=petName();
+        // Hiding a focused field moves focus to the next button (Close).
+        QSignalBlocker block(nameField);
+        nameField->clearFocus();
+        nameField->setText(nameDraft);
+        nameField->hide();
+        showName();
     }
 
     void setColor(QColor color){
@@ -589,7 +720,16 @@ public:
     QSlider *sliders[3];
     QPushButton *save;
     bool supports(int i,const QString &key)const{return options[i].contains(key);}
-    void resetDraft(const Look &look){
+    QString petName()const{
+        QString value=nameField->text().trimmed();
+        return value.isEmpty()?nameDraft:value;
+    }
+    void resetDraft(const Look &look,const QString &name){
+        nameDraft=name.trimmed();
+        if(nameDraft.isEmpty() || nameDraft=="Вайб Пэт" || nameDraft=="Vibe Pet")nameDraft="Vibe";
+        nameField->hide();
+        nameField->setText(nameDraft);
+        showName();
         expanded=false;
         tabs->findChild<QPushButton*>("tab-0")->click();
         arrange();
@@ -608,10 +748,36 @@ public:
         setWindowTitle("Vibe Pets");
 
         setFixedSize(460,qBound(600,screen()->availableGeometry().height()-80,620));
-        auto title=new QLabel("Аватар",this);
+        auto rename=circle(this,"pencil","Изменить имя питомца",23,18);
+        rename->setObjectName("rename");
+        title=new QLabel(this);
+        title->setTextFormat(Qt::PlainText);
         title->setObjectName("title");
-        title->setGeometry(30,18,260,40);
+        suffix=new QLabel("Pet",this);
+        suffix->setObjectName("suffix");
+        nameField=new QLineEdit(this);
+        nameField->setObjectName("petName");
+        nameField->setAccessibleName("Имя питомца");
+        auto positionNameField=[this]{
+            int width=qBound(74,nameField->fontMetrics().horizontalAdvance(nameField->text())+28,264);
+            nameField->setGeometry(70,18,width,40);
+            suffix->move(78+width,18);
+        };
+        connect(nameField,&QLineEdit::textEdited,this,positionNameField);
+        nameField->installEventFilter(this);
+        nameField->hide();
+        connect(rename,&QPushButton::clicked,this,[this,positionNameField]{
+            if(nameField->isVisible()){finishRename();return;}
+            title->hide();
+            nameField->setText(nameDraft);
+            nameField->show();
+            positionNameField();
+            nameField->setFocus();
+            nameField->selectAll();
+        });
+        connect(nameField,&QLineEdit::editingFinished,this,&PetEditor::finishRename);
         auto closeButton=circle(this,"close","Закрыть",397,18);
+        closeButton->setObjectName("closeEditor");
         connect(closeButton,&QPushButton::clicked,this,&QDialog::reject);
         preview.setParent(this);
         preview.setMinimumSize(0,0);preview.setMaximumSize(QWIDGETSIZE_MAX,QWIDGETSIZE_MAX);
@@ -624,24 +790,27 @@ public:
         tabs->setObjectName("tabs");
         tabs->resize(414,44);
         indicator=new QWidget(tabs);
-        indicator->setGeometry(4,4,81,36);
+        constexpr int tabWidths[]={76,76,76,81,97};
+        int tabX=4;
         indicator->setObjectName("marker");
-        slide=new QPropertyAnimation(indicator,"pos",this);
+        slide=new QPropertyAnimation(indicator,"geometry",this);
         slide->setDuration(320);slide->setEasingCurve(QEasingCurve::OutCubic);
         auto group=new QButtonGroup(this);
         int i=0;
         for(QString name:QStringList{"Форма","Цвет","Глаза","Фактура","Анимации"}){
-            auto tab=button(tabs,name,"tab",{4+i*81,4,81,36});
+            auto tab=button(tabs,name,"tab",{tabX,4,tabWidths[i],36});
+            tabX+=tabWidths[i];
+            if(!i)indicator->setGeometry(tab->geometry());
             tab->setObjectName("tab-"+QString::number(i));
             tab->setCheckable(true);
             group->addButton(tab,i);
             tab->setChecked(!i);
             pages[i++]=new QWidget(this);
         }
-        connect(group,&QButtonGroup::idClicked,this,[this](int n){
+        connect(group,&QButtonGroup::idClicked,this,[this,group](int n){
             if(section==n)return;
-            slide->stop();slide->setStartValue(indicator->pos());
-            slide->setEndValue(QPoint(4+n*81,4));slide->start();
+            slide->stop();slide->setStartValue(indicator->geometry());
+            slide->setEndValue(group->button(n)->geometry());slide->start();
             section=n;expanded=false;
             preview.mood.clear();
             arrange();
@@ -669,7 +838,7 @@ public:
         connect(redo,&QPushButton::clicked,this,[this]{display(history[++cursor]);});
         undo->setShortcut(QKeySequence::Undo);
         redo->setShortcut(QKeySequence::Redo);
-        save=button(footer,"Готово","primary",{308,0,106,44});
+        save=button(footer,"Сохранить","primary",{278,0,136,44});
         save->setDefault(true);
 
         // The context menu mirrors the size control on the shape tab.

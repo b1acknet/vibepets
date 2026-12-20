@@ -542,7 +542,7 @@ int main(int argc,char **argv){
     tray.setToolTip("Vibe Pets");
     auto openEditor=[&](){
         if(!editor.isVisible()){
-            editor.resetDraft(saved);
+            editor.resetDraft(saved,settings.value("name").toString());
             editor.show();
         }
         editor.showNormal();editor.raise();editor.activateWindow();
@@ -591,6 +591,7 @@ int main(int argc,char **argv){
         tray.setIcon(trayIcon(saved));tray.show();
     };
     QObject::connect(save,&QPushButton::clicked,[&](){
+        settings.setValue("name",editor.petName());
         settings.setValue("choices",draft.keys);
         settings.setValue("color",draft.color.name());
         settings.setValue("width",draft.width);
@@ -614,6 +615,7 @@ int main(int argc,char **argv){
         if(pet.pinned!=settings.contains("pinnedPosition") ||
            (pet.pinned && pet.pos.toPoint()!=settings.value("pinnedPosition").toPoint()))return 36;
         return active && !editor.isVisible() && pet.isVisible() && tray.isVisible()
+            && settings.value("name").toString()=="Пиксель"
             && saved.keys[0]=="bear" && saved.color.name()=="#123456"
             && saved.width==92 && saved.face==87 && saved.size==130 ? 0 : 14;
     }
@@ -632,11 +634,64 @@ int main(int argc,char **argv){
         if(editor.minimumSize()!=editor.maximumSize() ||
            (editor.windowFlags()&Qt::WindowMaximizeButtonHint))return 43;
         const QSize fixed=editor.size();
+        auto nameField=editor.findChild<QLineEdit*>("petName");
+        auto suffix=editor.findChild<QLabel*>("suffix");
+        if(editor.petName()!="Vibe" || !suffix || suffix->text()!="Pet")return 67;
+        auto closeButton=editor.findChild<QPushButton*>("closeEditor");
+        click("rename");
+        click("rename");
+        app.processEvents();
+        if(nameField->isVisible() || closeButton->hasFocus())return 73;
+        click("rename");
+        if(!nameField->isVisible() || nameField->selectedText()!="Vibe")return 68;
+        nameField->insert("Черновик");
+        if(!suffix->isVisible() || suffix->text()!="Pet" || suffix->x()<=nameField->geometry().right())return 72;
+        QKeyEvent escapeName(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+        QApplication::sendEvent(nameField,&escapeName);
+        if(!editor.isVisible() || editor.petName()!="Vibe" || closeButton->hasFocus())return 69;
+        click("rename");
+        nameField->insert("  Пиксель  ");
+        QKeyEvent enterName(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);
+        QApplication::sendEvent(nameField,&enterName);
+        if(editor.petName()!="Пиксель" || settings.contains("name") || !editor.isVisible())return 70;
+        if(closeButton->hasFocus() || save->text()!="Сохранить")return 74;
         if(!sliders[2]->isVisible())return 56;
         sliders[2]->setValue(90);
         if(draft.size!=90 || preview.previewWidth!=90 || draft.width!=saved.width)return 58;
         click("undo");
         if(draft.size!=saved.size)return 59;
+        auto enterNumber=[&](int index,int number,int key){
+            auto slider=sliders[index];
+            auto field=slider->parentWidget()->findChild<QLineEdit*>("sliderValue");
+            int before=slider->value();
+            field->setFocus(Qt::MouseFocusReason);
+            QMouseEvent press(QEvent::MouseButtonPress,QPointF(40,16),QPointF(),
+                              Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(field,&press);
+            if(field->selectedText()!=QString::number(before))return false;
+            field->insert(QString::number(number));
+            if(slider->value()!=before)return false;
+            if(key==0){
+                QMouseEvent outside(QEvent::MouseButtonPress,QPointF(15,320),QPointF(),
+                                    Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+                QApplication::sendEvent(&editor,&outside);
+            }else{
+                QKeyEvent confirm(QEvent::KeyPress,key,Qt::NoModifier);
+                QApplication::sendEvent(field,&confirm);
+            }
+            int expected=key==Qt::Key_Escape?before:qBound(slider->minimum(),number,slider->maximum());
+            return editor.isVisible() && slider->value()==expected && field->text().startsWith(QString::number(expected));
+        };
+        if(!enterNumber(0,84,Qt::Key_Return) || draft.width!=84)return 62;
+        if(!enterNumber(0,110,Qt::Key_Escape) || draft.width!=84)return 63;
+        click("undo");
+        if(!enterNumber(2,175,0) || draft.size!=175)return 66;
+        click("undo");
+        if(!enterNumber(2,250,Qt::Key_Enter) || draft.size!=216)return 64;
+        click("undo");
+        click("tab-2");
+        if(!enterNumber(1,81,Qt::Key_Return) || draft.face!=81)return 65;
+        click("undo");click("tab-0");
         auto bear=editor.findChild<QPushButton*>("choice-0-bear");
         if(bear->isVisible())return 44;
         click("expand-0");
@@ -672,7 +727,7 @@ int main(int argc,char **argv){
         click("choice-4-dance");
         if(preview.mood!="dance")return 41;
         click("choice-0-bear");
-        auto hex=editor.findChild<QLineEdit*>();
+        auto hex=editor.findChild<QLineEdit*>("hex");
         hex->setText("#123456");
         hex->textEdited(hex->text());
         if(draft.color.name()!="#123456")return 42;
@@ -754,7 +809,10 @@ int main(int argc,char **argv){
         mouse(QEvent::MouseButtonRelease,pet.pos,right,Qt::NoButton);
         QThread::msleep(16);pet.tick();
         if(pet.pinned || pet.pos.y()<=destination.y() || settings.contains("pinnedPosition"))return 35;
-        openEditor();click("choice-0-arch");editor.reject();openEditor();
+        openEditor();click("choice-0-arch");
+        click("rename");nameField->insert("Другое имя");
+        editor.reject();openEditor();
+        if(editor.petName()!="Пиксель")return 71;
         if(!active||!tray.isVisible()||draft.keys!=saved.keys||!pet.isVisible())return 2;
         if(QProcess::execute(app.applicationFilePath(),{"--test-restore",folder})!=0)return 16;
         for(auto shape:lists[0].toArray())for(auto material:lists[2].toArray()){
