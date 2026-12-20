@@ -44,7 +44,7 @@ QHash<QString,QPainterPath> paths;
 
 // All imported paths consist of a move and a sequence of cubic curves.
 QPainterPath curve(QString s) {
-    if (paths.contains(s)) return paths.value(s);
+    if (auto it=paths.constFind(s); it!=paths.cend()) return it.value();
     auto a=s.split(QRegularExpression("[MCZ\\s]+"),Qt::SkipEmptyParts);
     QPainterPath p;
     for(int i=0;i<a.size();i+=i?6:2) {
@@ -66,6 +66,7 @@ class Portrait : public QWidget {
 public:
     Look look;
     QPixmap body,previous;
+    QPainterPath silhouette;
     QString mood;
     qint64 idleSince=-1;
     QString expression(qint64 now) const {
@@ -97,6 +98,7 @@ public:
         look=next;
         mood.clear();
         QString shape=look.keys[0],finish=look.keys[2];
+        silhouette=curve(dataSet["outlines"][shape].toString());
         body=QPixmap(512,480);
         body.fill(Qt::transparent);
         QPainter p(&body);
@@ -111,7 +113,7 @@ public:
         if(finish=="knit") m.drawPixmap(mask.rect(),QPixmap(":/"+shape+"-knit-mask.png"));
         else {
             m.scale(1.6,1.6);
-            m.fillPath(curve(dataSet["outlines"][shape].toString()),Qt::white);
+            m.fillPath(silhouette,Qt::white);
         }
         m.end();
         p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
@@ -130,6 +132,30 @@ public:
     // Only restrict mouse input. Reshaping the visible window during a
     // repaint exposes unpainted strips while the compositor moves it.
     QRegion lastInput;
+    QTransform inputTransform;
+    qreal inputScale=0;
+    bool inputDecoration=false;
+    qint64 inputTime=-1;
+    bool refreshInput(const QTransform &tr,bool decoration,qint64 now){
+        const auto scale=devicePixelRatioF();
+        if(!lastInput.isEmpty() && inputScale==scale && inputDecoration==decoration){
+            // Window movement does not change the local hit area. Keep subpixel
+            // changes inside the five-pixel padding and coalesce fast rotations.
+            if(tr==inputTransform)return false;
+            if(now-inputTime<30)return false;
+            bool changed=false;
+            for(QPointF corner:{QPointF(0,0),QPointF(320,0),QPointF(0,300),QPointF(320,300)}){
+                const QPointF delta=tr.map(corner)-inputTransform.map(corner);
+                if(QPointF::dotProduct(delta,delta)>1){changed=true;break;}
+            }
+            if(!changed)return false;
+        }
+        inputTransform=tr;
+        inputDecoration=decoration;
+        inputScale=scale;
+        inputTime=now;
+        return true;
+    }
     void updateInput(const QRegion &region){
 #ifdef Q_OS_LINUX
 #if QT_CONFIG(xcb)
@@ -141,6 +167,7 @@ public:
             QLibrary::resolve("xcb-shape",0,"xcb_shape_rectangles"));
         if(!x11 || !setShape)return;
         QList<xcb_rectangle_t> rects;
+        rects.reserve(region.rectCount());
         for(const QRect &r:region)
             rects.append(xcb_rectangle_t{int16_t(r.x()),int16_t(r.y()),
                                          uint16_t(r.width()),uint16_t(r.height())});
@@ -208,16 +235,21 @@ public:
             QTransform tr=p.worldTransform();
             tr.scale(look.width*.01,1);
             tr.translate(-160,-150);
-            auto outline=tr.map(curve(dataSet["outlines"][look.keys[0]].toString()));
-            QPainterPathStroker stroke;
-            stroke.setWidth(10);
-            QRegion region(outline.toFillPolygon().toPolygon());
-            region+=QRegion(stroke.createStroke(outline).toFillPolygon().toPolygon());
-            if(!state.isEmpty()) region+=QRegion(p.worldTransform().mapRect(QRectF(83,-170,116,100)).toRect());
-            QTransform pixels=QTransform::fromScale(devicePixelRatioF(),devicePixelRatioF());
-            updateInput(pixels.map(region));
+            if(refreshInput(tr,!state.isEmpty(),now)){
+                rebuildInput(tr,p.worldTransform(),!state.isEmpty());
+            }
         }
         drawPortrait(p,now,fade);
+    }
+    void rebuildInput(const QTransform &tr,const QTransform &world,bool decoration){
+        auto outline=tr.map(silhouette);
+        QPainterPathStroker stroke;
+        stroke.setWidth(10);
+        QRegion region(outline.toFillPolygon().toPolygon());
+        region+=QRegion(stroke.createStroke(outline).toFillPolygon().toPolygon());
+        if(decoration) region+=QRegion(world.mapRect(QRectF(83,-170,116,100)).toRect());
+        QTransform pixels=QTransform::fromScale(devicePixelRatioF(),devicePixelRatioF());
+        updateInput(pixels.map(region));
     }
 
     void drawPortrait(QPainter &p,qint64 now,double fade){
@@ -321,12 +353,15 @@ struct Motion {
     QPointF pos,velocity;
     double spin=0;
     static QRect arena(QPointF center,const QList<QRect>& screens){
+        if(screens.size()==1)return screens.first();
         double best=1e30;
         QRect result;
         for(auto a:screens){
             QPointF near(qBound(double(a.left()),center.x(),double(a.right())),
                          qBound(double(a.top()),center.y(),double(a.bottom())));
-            auto d=QLineF(near,center).length();
+            auto delta=near-center;
+            auto d=QPointF::dotProduct(delta,delta);
+            if(d==0)return a;
             if(d<best){best=d;result=a;}
         }
         return result;
@@ -350,7 +385,7 @@ struct Motion {
     bool risingFromBelow=false;
     void launch(QPointF compression, double halfHeight, const QList<QRect>& screens){
         // Spring displacement is measured in pixels, independently on each axis.
-        auto kick=[](double distance){return qBound(-2200.,distance*16.,2200.);};
+        auto kick=[](double distance){return qBound(-1900.,distance*14.,1900.);};
         if(compression.x()!=0)velocity.setX(kick(compression.x()));
         if(compression.y()!=0)velocity.setY(kick(compression.y()));
         risingFromBelow=false;
@@ -367,8 +402,9 @@ struct Motion {
     }
     // An edge shared with a neighbouring work area is a passage.
     int step(double dt,QPointF half,const QList<QRect>& screens){
-        velocity.ry()+=gravity*dt;
         pos+=velocity*dt;
+        pos.ry()+=.5*gravity*dt*dt;
+        velocity.ry()+=gravity*dt;
         QRect a=arena(pos,screens);
         if(pos.y()+half.y()<=a.bottom() || velocity.y()>=0)risingFromBelow=false;
         int hit=0;
@@ -410,7 +446,7 @@ public:
         auto tr=pose(age.elapsed());
         tr.scale(look.width*.01,1);
         tr.translate(-160,-150);
-        auto bounds=tr.map(curve(dataSet["outlines"][look.keys[0]].toString())).boundingRect();
+        auto bounds=tr.map(silhouette).boundingRect();
         const QPointF target=pointer-grip;
         pos=constrainDrag(target,pointer,bounds,screens);
         // Animation and tilt also move the outline. Only pointer travel charges the spring.
@@ -418,6 +454,25 @@ public:
         place();
     }
     QElapsedTimer sample,clock;
+    qint64 remainderNs=0;
+    static QPointF filteredVelocity(QPointF prior,QPointF speed,double dt){
+        // Match the old response at 16 ms, independent of the mouse polling rate.
+        auto result=speed+(prior-speed)*std::exp(-50*dt);
+        double squared=QPointF::dotProduct(result,result);
+        if(squared>3000.*3000)result*=3000./std::sqrt(squared);
+        return result;
+    }
+    // Signed deformation with a critically damped return. A collision changes
+    // the rate, never the displayed shape. Peak compression takes about 55 ms.
+    double impactDrive=0;
+    void relaxImpact(double dt){
+        const double decay=std::exp(-18*dt);
+        double deformation=((side?-impact:impact)+impactDrive*dt)*decay;
+        impactDrive*=decay;
+        side=deformation<0;
+        impact=std::abs(deformation);
+        if(impact<.00001 && std::abs(impactDrive)<.0001)impact=impactDrive=0;
+    }
     bool held=false,dragged=false;
     bool pinned=false,pinGesture=false;
     QSettings &settings;
@@ -468,15 +523,14 @@ public:
         dragged|=QLineF(point,start).length()>4;
         const bool moved=point!=pointer;
         pointer=point;
-        double dt=sample.elapsed()*.001;
+        double dt=sample.nsecsElapsed()*1e-9;
         if(dt>=.006){
             auto speed=(point-last)/dt;
             if(QPointF::dotProduct(speed,velocity)<-240000){
-                impact=.14;side=true;
+                impactDrive=-4.5;
                 mood="working";action.restart();
             }
-            velocity=.45*velocity+.55*speed;
-            velocity*=qMin(1.,3000./qMax(1.,QLineF({},velocity).length()));
+            velocity=filteredVelocity(velocity,speed,dt);
             last=point;sample.restart();
         }
         dragToPointer(moved);
@@ -493,37 +547,82 @@ public:
             return;
         }
         if(sample.elapsed()>85||!dragged)velocity={};
+        // Keep gentle throws responsive and soften the fastest flicks.
+        const double speed=std::hypot(velocity.x(),velocity.y());
+        if(speed>0)velocity*=2100*std::tanh(speed/2100)/speed;
         QList<QRect> screens;
         for(auto screen:qApp->screens())screens<<screen->availableGeometry();
+        clock.restart();
+        remainderNs=0;
         launch(dragged?compression:QPointF(),look.size*150./320,screens);
-        spin=velocity.x()*.62;
+        spin=velocity.x()*.46;
         if(!dragged && !pinGesture) react();
     }
+    void advance(qint64 ns,QPointF half,const QList<QRect>& screens){
+        // Integer accumulation keeps collision timings identical across frame rates.
+        constexpr qint64 stepNs=2000000;
+        constexpr double dt=stepNs*1e-9;
+        remainderNs+=ns;
+        // Recheck the work area even at rest: a resize or a moved panel can
+        // remove support. Multiple monitors can also have a passage below.
+        if(screens.size()==1 && velocity.isNull() && spin==0 && angle==0 && impact==0 && impactDrive==0){
+            const auto &area=screens.first();
+            if(pos.y()==area.bottom()-half.y() && pos.x()>=area.left()+half.x() &&
+               pos.x()<=area.right()-half.x()){
+                remainderNs%=stepNs;
+                return;
+            }
+        }
+        while(remainderNs>=stepNs){
+            remainderNs-=stepNs;
+            relaxImpact(dt);
+            const QPointF incoming=velocity;
+            int hit=step(dt,half,screens);
+            if(hit){
+                const bool horizontal=hit==1 || (hit==3 && abs(incoming.x())>abs(incoming.y()));
+                const double speed=abs(horizontal?incoming.x():incoming.y());
+                impactDrive=(horizontal?-1:1)*qMin(7.,speed*.006);
+            }
+            angle=std::remainder(angle+spin*dt,360.);
+            spin*=std::exp(-dt*.9);
+            // Ease into alignment instead of snapping upright at low spin.
+            const double alignment=qBound(0.,(170.-abs(spin))/100.,1.);
+            angle-=qBound(-480.,angle*6.,480.)*alignment*dt;
+            if(abs(spin)<.001)spin=0;
+            if(abs(velocity.x())<.001)velocity.setX(0);
+        }
+    }
+    QString staticFace;
     void tick(){
-        double elapsed=qMin(.05,clock.restart()*.001);
-        impact*=exp(-elapsed*13);
-        if(held){
-            angle+=(qBound(-50.,velocity.x()*.027,50.)-angle)*elapsed*15;
-            if(sample.elapsed()>85)velocity={};
-            if(dragged)dragToPointer();
-        } else if(pinned){
-            angle*=exp(-elapsed*12);
+        const qint64 ns=qMin<qint64>(50000000,clock.nsecsElapsed());
+        clock.restart();
+        const double elapsed=ns*1e-9;
+        if(held || pinned){
+            remainderNs=0;
+            relaxImpact(elapsed);
+            if(held){
+                if(sample.elapsed()>85)velocity={};
+                double target=qBound(-38.,velocity.x()*.022,38.);
+                angle=target+(angle-target)*std::exp(-elapsed*11);
+                if(dragged)dragToPointer();
+            } else angle*=std::exp(-elapsed*12);
         } else {
             QList<QRect> screens;
             for(auto screen:qApp->screens()) screens<<screen->availableGeometry();
             if(screens.empty())return;
             QPointF half(look.size*look.width/200.,look.size*150./320);
-            while(elapsed>0){
-                double dt=qMin(.006,elapsed);
-                elapsed-=dt;
-                int hit=step(dt,half,screens);
-                if(hit){impact=.19;side=hit==1;}
-                angle=std::remainder(angle+spin*dt,360.);
-                spin*=exp(-dt*.9);
-                if(abs(spin)<130)angle*=exp(-dt*8);
-            }
+            advance(ns,half,screens);
             place();
         }
+        if(abs(angle)<.001)angle=0;
+        // A still pose can change expression before its sleep animation starts.
+        const auto now=age.elapsed();
+        if(look.keys[3]=="still" && mood.isEmpty() && !asleep(now) &&
+           !angle && !impact && change.elapsed()>=340){
+            const auto face=expression(now);
+            if(staticFace==face)return;
+            staticFace=face;
+        } else staticFace.clear();
         update();
     }
 };
@@ -618,9 +717,11 @@ int main(int argc,char **argv){
         active=true;saved=draft;
         editor.hide();
 
+        pet.staticFace.clear();
         pet.lastInput={};
         pet.apply(saved);
         pet.setFixedSize(saved.size*2,saved.size*2);
+        pet.clock.restart();pet.remainderNs=0;
         pet.place();pet.show();pet.raise();
         tray.setIcon(trayIcon(saved));tray.show();
     };
@@ -641,6 +742,7 @@ int main(int argc,char **argv){
         if(editor.isVisible())preview.update();
         if(active)pet.tick();
     });
+    timer.setTimerType(Qt::PreciseTimer);
     timer.start(16);
     if(restore())showPet();
     else openEditor();
@@ -881,6 +983,48 @@ int main(int argc,char **argv){
             if(preview.grab().isNull())return 5;
         }
         QList<QRect> screens={{-800,0,800,600},{0,0,800,600}};
+        // Same throw, including rebounds, at 125 and 40 frames per second.
+        Pet fast(settings),slow(settings);
+        for(auto petCase:{&fast,&slow}){
+            petCase->pos={500,250};
+            petCase->velocity={650,50};
+            petCase->spin=300;
+        }
+        for(int i=0;i<125;i++)fast.advance(8000000,{40,40},screens);
+        for(int i=0;i<40;i++)slow.advance(25000000,{40,40},screens);
+        if(fast.pos!=slow.pos || fast.velocity!=slow.velocity || fast.angle!=slow.angle ||
+           fast.impact!=slow.impact || fast.spin!=slow.spin)return 56;
+        slow.impact=0;
+        slow.impactDrive=-7;
+        slow.relaxImpact(.016);
+        if(!slow.side || slow.impact<=0 || slow.impact>.09)return 75;
+        slow.relaxImpact(.040);
+        if(slow.impact<.13 || slow.impact>.15)return 76;
+        slow.relaxImpact(1.);
+        if(slow.impact!=0 || slow.impactDrive!=0)return 77;
+        fast.impactDrive=0;
+        fast.pos={400,559};
+        fast.velocity={};
+        fast.spin=fast.angle=fast.impact=0;
+        fast.advance(16000000,{40,40},{{0,0,800,600}});
+        if(fast.pos.y()!=559 || !fast.velocity.isNull())return 59;
+        fast.advance(16000000,{40,40},{{0,0,800,700}});
+        if(fast.pos.y()<=559 || fast.velocity.y()<=0)return 60;
+        QTransform input;
+        if(!fast.refreshInput(input,false,0))return 71;
+        fast.lastInput=QRegion(0,0,1,1);
+        if(fast.refreshInput(input,false,40))return 72;
+        input.scale(.81,1.19);
+        if(fast.refreshInput(input,false,16) || !fast.refreshInput(input,false,32))return 73;
+        if(!fast.refreshInput(input,true,33))return 74;
+        Motion drop;
+        drop.pos={400,100};
+        for(int i=0;i<100;i++)drop.step(.005,{40,40},screens);
+        if(abs(drop.pos.y()-337.5)>1e-7)return 57;
+        QPointF speed(800,-400);
+        auto first=Pet::filteredVelocity({},speed,.008);
+        if(QLineF(Pet::filteredVelocity(first,speed,.008),
+                  Pet::filteredVelocity({},speed,.016)).length()>1e-7)return 58;
         Motion m;
         m.pos={-22,300};m.velocity={800,0};
         for(int i=0;i<20;i++)m.step(.005,{40,40},screens);
