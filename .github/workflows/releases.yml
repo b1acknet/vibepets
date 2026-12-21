@@ -1,0 +1,52 @@
+name: Publish packaged releases
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'releases/**'
+      - '.github/workflows/releases.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: publish-vibepets
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify packages
+        shell: bash
+        run: |
+          while read -r version commit kind; do
+            git merge-base --is-ancestor "$commit" HEAD
+            (cd "releases/$version" && sha256sum --check --strict SHA256SUMS)
+          done < releases/index
+      - name: Publish missing versions in order
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          latest=$(awk '$3=="stable"{v=$1} END{print v}' releases/index)
+          while read -r version commit kind; do
+            tag="v$version"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Skipping existing $tag"
+              continue
+            fi
+            options=(--latest=false)
+            title="Vibe Pets $version"
+            if [[ "$kind" == archive ]]; then
+              options+=(--prerelease)
+              title+=" (archive)"
+            elif [[ "$version" == "$latest" ]]; then
+              options=(--latest)
+            fi
+            gh release create "$tag" --target "$commit" --title "$title" \
+              --notes "Vibe Pets $version" "${options[@]}" "releases/$version/"* </dev/null
+          done < releases/index
