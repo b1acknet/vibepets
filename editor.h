@@ -225,8 +225,8 @@ public:
         light=useLight;
         QString css=R"(
           QDialog#picker {background:#151516;border-radius:34px;}
-          QLabel,QPushButton,QLineEdit {color:#fafafa;font-size:14px;}
-          QLabel#title,QLabel#petLabel,QLineEdit#petName {font-size:21px;font-weight:550;}
+          QLabel,QPushButton,QLineEdit {color:#fafafa;font-size:14px;font-weight:450;}
+          QLabel#title,QLabel#petLabel,QLineEdit#petName {font-size:21px;font-weight:600;}
           QLineEdit#petName {padding:0 10px;}
           QPushButton {border:0;background:transparent;padding:0;}
           QPushButton[role=circle] {background:#27272a;border-radius:20px;}
@@ -235,7 +235,7 @@ public:
           QPushButton#shuffle:hover {background:#404040;}
           QWidget#tabs {background:#090909;border-radius:22px;}
           QWidget#marker {background:#303033;border-radius:18px;}
-          QPushButton[role=tab] {color:#aaa;font-weight:500;}
+          QPushButton[role=tab] {color:#aaa;font-weight:550;}
           QPushButton[role=tab]:checked {color:white;}
           QPushButton[role=choice]:checked {background:#303033;border-radius:26px;}
           QPushButton[role=more] {background:#1d1d1d;border-radius:26px;}
@@ -245,7 +245,7 @@ public:
           QPushButton[role=motion]:hover {background:#323236;color:white;}
           QPushButton[role=motion]:checked {background:rgba(0,136,255,41);color:#62baff;}
           QPushButton[role=primary] {background:#0088ff;color:white;font-size:15px;
-              font-weight:500;border:1px solid rgba(255,255,255,56);border-radius:22px;}
+              font-weight:550;border:1px solid rgba(255,255,255,56);border-radius:22px;}
           QPushButton[role=primary]:hover {background:#2098ff;}
           QPushButton[role=primary]:disabled {background:#31516e;}
           QPushButton:focus {outline:none;}
@@ -491,7 +491,7 @@ private:
         const int contentWidth=dialog.width()-2*margin;
         const int rightEdge=dialog.width()-margin;
         auto title=new QLabel(uiText("Custom color"),&dialog);
-        title->setStyleSheet("font-size:19px;font-weight:500");
+        title->setStyleSheet("font-size:19px;font-weight:550");
         title->setGeometry(23,14,300,40);
         auto cancel=circle(&dialog,"close",uiText("Close"),rightEdge-40,14);
         auto plane=new ColorPlane;
@@ -757,6 +757,8 @@ public:
     }
 
     explicit PetEditor(QSettings &config):settings(config),customColor(config.value("customColor").toString()){
+        static const int interId=QFontDatabase::addApplicationFont(":/assets/fonts/Inter.ttf");
+        if(interId>=0)setFont(QFont("Inter"));
         setWindowFlags(Qt::Window|Qt::FramelessWindowHint);
         setAttribute(Qt::WA_TranslucentBackground);
         syncTheme();

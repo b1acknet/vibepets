@@ -1,4 +1,6 @@
 <RCC><qresource>
+<file>assets/fonts/Inter.ttf</file>
+<file>assets/fonts/OFL.txt</file>
 <file>ru.json</file>
 <file alias="close.svg">assets/icons/close.svg</file>
 <file alias="undo.svg">assets/icons/undo.svg</file>
